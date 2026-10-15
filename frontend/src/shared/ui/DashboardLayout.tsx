@@ -3,6 +3,7 @@ import {
     Clock,
     GraduationCap,
     Headphones,
+    Mail,
     Monitor,
     Search,
     Settings,
@@ -15,6 +16,12 @@ type DashboardLayoutProps = {
     searchValue: string;
     onSearchChange: (value: string) => void;
     onEducationClick?: () => void;
+
+    /*
+     * Временно оставлено для совместимости с PcsPage.
+     * Support теперь всегда открывается как самостоятельный режим
+     * через /support.
+     */
     onSupportClick?: () => void;
 };
 
@@ -31,7 +38,6 @@ export function DashboardLayout({
                                     searchValue,
                                     onSearchChange,
                                     onEducationClick,
-                                    onSupportClick,
                                 }: DashboardLayoutProps) {
     const navigate = useNavigate();
     const location = useLocation();
@@ -62,11 +68,6 @@ export function DashboardLayout({
     }
 
     function openSupport() {
-        if (onSupportClick) {
-            onSupportClick();
-            return;
-        }
-
         navigate("/support");
     }
 
@@ -141,20 +142,14 @@ export function DashboardLayout({
                     </nav>
 
                     <div className="mt-auto rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-                        <div className="mb-3 text-base font-black">Need Help?</div>
+                        <div className="mb-3 flex items-center gap-2 text-base font-black">
+                            <Mail size={18} className="text-blue-600" />
+                            Контакты поддержки
+                        </div>
 
-                        <p className="mb-5 text-sm leading-6 text-slate-500">
-                            Войдите в сессию поддержки по коду оператора.
+                        <p className="text-sm leading-6 text-slate-500">
+                            Здесь позже будут размещены контактные данные технической поддержки.
                         </p>
-
-                        <button
-                            type="button"
-                            onClick={openSupport}
-                            className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700 transition hover:bg-blue-100"
-                        >
-                            <Headphones size={18} />
-                            Join Support
-                        </button>
                     </div>
                 </div>
             </aside>

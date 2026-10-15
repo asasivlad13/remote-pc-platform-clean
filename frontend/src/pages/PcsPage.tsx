@@ -10,7 +10,6 @@ import {
     Monitor,
     MoreHorizontal,
     Power,
-    ShieldCheck,
     Smartphone,
     Sparkles,
     UserRound,
@@ -20,17 +19,11 @@ import { DashboardLayout } from "../shared/ui/DashboardLayout";
 import { getMyPcs } from "../features/pcs/pcApi";
 import type { PcDetailsResponse } from "../features/pcs/pcTypes";
 import { getUserDisplayName } from "../features/profile/userDisplayName";
-import {
-    createSupportSession,
-    joinSupportSession,
-} from "../features/support/supportApi";
 
 type ModalName =
     | "connection"
     | "createEducation"
-    | "createSupport"
     | "joinEducation"
-    | "joinSupport"
     | null;
 
 type ApiErrorLike = {
@@ -195,9 +188,7 @@ export function PcsPage() {
     const [mobileScenarioVisible, setMobileScenarioVisible] = useState(() => isMobileRemoteDevice());
 
     const [educationTitle, setEducationTitle] = useState("");
-    const [supportTitle, setSupportTitle] = useState("");
     const [educationJoinCode, setEducationJoinCode] = useState("");
-    const [supportJoinCode, setSupportJoinCode] = useState("");
 
     const [educationWaiting, setEducationWaiting] = useState(false);
     const [educationWaitStatus, setEducationWaitStatus] = useState("");
@@ -324,9 +315,8 @@ export function PcsPage() {
         setActiveModal("createEducation");
     }
 
-    function openCreateSupportFromConnection() {
-        setSupportTitle("");
-        setActiveModal("createSupport");
+    function openSupportFromConnection() {
+        navigate("/support");
     }
 
     function openMobileRemote() {
@@ -371,21 +361,6 @@ export function PcsPage() {
             navigate(`/education/teacher/${encodeURIComponent(session.sessionCode)}`);
         } catch (e) {
             setError(e instanceof Error ? e.message : "Не удалось создать учебную сессию");
-        } finally {
-            setActionLoading(false);
-        }
-    }
-
-    async function createSupportOperatorSession() {
-        try {
-            setActionLoading(true);
-            setError("");
-
-            const session = await createSupportSession(supportTitle.trim());
-
-            navigate(`/support/operator/${encodeURIComponent(session.sessionCode)}`);
-        } catch (e) {
-            setError(e instanceof Error ? e.message : "Не удалось создать сессию техподдержки");
         } finally {
             setActionLoading(false);
         }
@@ -462,32 +437,6 @@ export function PcsPage() {
         }
     }
 
-    async function joinSupportSessionByCode() {
-        const code = supportJoinCode.trim();
-
-        if (!code) {
-            setError("Введите код сессии техподдержки");
-            return;
-        }
-
-        try {
-            setActionLoading(true);
-            setError("");
-
-            const session = await joinSupportSession(code);
-
-            navigate(`/support/client/${encodeURIComponent(session.sessionCode)}`);
-        } catch (e) {
-            setError(
-                e instanceof Error
-                    ? e.message
-                    : "Сессия техподдержки с таким кодом не существует или завершилась",
-            );
-        } finally {
-            setActionLoading(false);
-        }
-    }
-
     function connectPersonal() {
         if (!selectedPc) {
             return;
@@ -517,12 +466,7 @@ export function PcsPage() {
                 setEducationWaitName("");
                 setActiveModal("joinEducation");
             }}
-            onSupportClick={() => {
-                setError("");
-                setNotice("");
-                setSupportJoinCode("");
-                setActiveModal("joinSupport");
-            }}
+            onSupportClick={() => navigate("/support")}
         >
             <div className="px-5 py-10 lg:px-12">
                 <div className="mb-10 grid grid-cols-[minmax(0,1fr)_360px] gap-6 max-xl:grid-cols-1">
@@ -538,7 +482,7 @@ export function PcsPage() {
 
                         <p className="mt-4 max-w-3xl text-lg font-medium leading-8 text-slate-500">
                             Выберите ПК и нажмите <b>Connection</b>, чтобы открыть обычное
-                            подключение, создать учебную сессию или создать сессию техподдержки.
+                            подключение, создать учебную сессию или перейти в раздел техподдержки.
                         </p>
                     </div>
 
@@ -587,7 +531,7 @@ export function PcsPage() {
                     onClose={closeModal}
                     onPersonal={connectPersonal}
                     onEducation={openCreateEducationFromConnection}
-                    onSupport={openCreateSupportFromConnection}
+                    onSupport={openSupportFromConnection}
                     onMobileRemote={openMobileRemote}
                     showMobileRemote={mobileScenarioVisible}
                 />
@@ -623,41 +567,6 @@ export function PcsPage() {
                     >
                         {actionLoading ? <Loader2 className="animate-spin" size={20} /> : <GraduationCap size={20} />}
                         {actionLoading ? "Создание..." : "Создать сессию преподавателя"}
-                    </button>
-                </BaseModal>
-            )}
-
-            {activeModal === "createSupport" && (
-                <BaseModal
-                    title="Создать сессию техподдержки"
-                    subtitle="Сценарий оператора создаётся через Connection, а клиент входит по коду через Support слева."
-                    onClose={closeModal}
-                >
-                    <InfoBox>
-                        Передайте клиенту код. Клиент войдёт через кнопку Support на рабочем
-                        столе сайта, после чего оператор увидит экран клиента и сможет запросить
-                        управление.
-                    </InfoBox>
-
-                    <label className="mt-5 block text-sm font-black text-slate-700">
-                        Название обращения
-                    </label>
-
-                    <input
-                        value={supportTitle}
-                        onChange={(event) => setSupportTitle(event.target.value)}
-                        placeholder="Например: помощь с настройкой программы"
-                        className="mt-3 h-14 w-full rounded-2xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-900 outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
-                    />
-
-                    <button
-                        type="button"
-                        onClick={createSupportOperatorSession}
-                        disabled={actionLoading}
-                        className="mt-6 inline-flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-blue-600 px-6 text-sm font-black text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:bg-slate-300"
-                    >
-                        {actionLoading ? <Loader2 className="animate-spin" size={20} /> : <Headphones size={20} />}
-                        {actionLoading ? "Создание..." : "Создать сессию оператора"}
                     </button>
                 </BaseModal>
             )}
@@ -703,35 +612,6 @@ export function PcsPage() {
                 </BaseModal>
             )}
 
-            {activeModal === "joinSupport" && (
-                <BaseModal
-                    title="Войти в сессию техподдержки"
-                    subtitle="Это вход клиента по коду оператора."
-                    onClose={closeModal}
-                >
-                    <InfoBox>
-                        Создание сессии техподдержки выполняется через Connection на карточке ПК.
-                        Здесь только вход клиента по готовому коду.
-                    </InfoBox>
-
-                    <CodeInput
-                        label="Код сессии техподдержки"
-                        value={supportJoinCode}
-                        onChange={(value) => setSupportJoinCode(value.replace(/\D/g, "").slice(0, 6))}
-                        placeholder="000000"
-                    />
-
-                    <button
-                        type="button"
-                        onClick={joinSupportSessionByCode}
-                        disabled={actionLoading}
-                        className="mt-6 inline-flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 px-6 text-sm font-black text-white shadow-lg shadow-emerald-600/20 transition hover:bg-emerald-700 disabled:bg-slate-300"
-                    >
-                        {actionLoading ? <Loader2 className="animate-spin" size={20} /> : <ShieldCheck size={20} />}
-                        {actionLoading ? "Подключение..." : "Войти как клиент"}
-                    </button>
-                </BaseModal>
-            )}
         </DashboardLayout>
     );
 }
@@ -1056,8 +936,8 @@ function ConnectionModal({
                         <ScenarioCard
                             icon={<Headphones size={34} />}
                             title="Техподдержка"
-                            text="Оператор создаёт код, клиент входит по нему, показывает экран и сам разрешает управление."
-                            buttonText="Создать"
+                            text="Перейдите в раздел поддержки и выберите роль оператора или клиента."
+                            buttonText="Открыть"
                             accent="emerald"
                             onClick={onSupport}
                         />
@@ -1473,5 +1353,3 @@ function isMobileRemoteDevice(): boolean {
 
     return isIPhoneOrIPad || isAndroid || (hasTouch && smallViewport) || coarsePointer || hoverNone;
 }
-
-

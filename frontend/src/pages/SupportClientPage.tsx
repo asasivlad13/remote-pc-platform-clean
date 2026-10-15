@@ -75,7 +75,7 @@ export function SupportClientPage() {
         }
 
         endedTimerRef.current = window.setTimeout(() => {
-            navigate("/pcs", { replace: true });
+            navigate("/support", { replace: true });
         }, 1800);
     }, [sessionEnded, navigate]);
 
@@ -423,7 +423,7 @@ export function SupportClientPage() {
 
             {sessionEnded && (
                 <SessionEndedOverlay
-                    text="Сессия технической поддержки завершена. Возвращаем вас на рабочий стол..."
+                    text="Сессия технической поддержки завершена. Возвращаем вас в раздел поддержки..."
                 />
             )}
         </main>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
     ArrowLeft,
@@ -8,19 +9,29 @@ import {
     Monitor,
     Plus,
     ShieldCheck,
+    UserRound,
 } from "lucide-react";
-import { createSupportSession, joinSupportSession } from "../features/support/supportApi";
+import {
+    createSupportSession,
+    joinSupportSession,
+} from "../features/support/supportApi";
 import { DashboardLayout } from "../shared/ui/DashboardLayout";
+
+type SupportRole = "operator" | "client" | null;
 
 export function SupportHomePage() {
     const navigate = useNavigate();
 
     const [searchValue, setSearchValue] = useState("");
+    const [role, setRole] = useState<SupportRole>(null);
+
     const [title, setTitle] = useState("");
     const [joinCode, setJoinCode] = useState("");
     const [createdCode, setCreatedCode] = useState("");
+
     const [loadingCreate, setLoadingCreate] = useState(false);
     const [loadingJoin, setLoadingJoin] = useState(false);
+
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
 
@@ -32,16 +43,36 @@ export function SupportHomePage() {
         }, 3000);
     }
 
+    function selectRole(nextRole: SupportRole) {
+        setRole(nextRole);
+        setError("");
+        setNotice("");
+    }
+
+    function returnToRoleSelection() {
+        setRole(null);
+        setError("");
+        setNotice("");
+        setTitle("");
+        setJoinCode("");
+        setCreatedCode("");
+    }
+
     async function handleCreateSession() {
         try {
             setError("");
             setLoadingCreate(true);
 
             const session = await createSupportSession(title.trim());
+
             setCreatedCode(session.sessionCode);
-            showNotice("Сессия техподдержки создана");
+            showNotice("Сессия технической поддержки создана");
         } catch (e) {
-            setError(e instanceof Error ? e.message : "Не удалось создать сессию");
+            setError(
+                e instanceof Error
+                    ? e.message
+                    : "Не удалось создать сессию технической поддержки",
+            );
         } finally {
             setLoadingCreate(false);
         }
@@ -51,12 +82,12 @@ export function SupportHomePage() {
         const normalizedCode = joinCode.trim();
 
         if (!normalizedCode) {
-            setError("Введите код сессии техподдержки");
+            setError("Введите код сессии технической поддержки");
             return;
         }
 
         if (normalizedCode.length !== 6) {
-            setError("Код сессии должен состоять из 6 символов");
+            setError("Код сессии должен состоять из 6 цифр");
             return;
         }
 
@@ -65,9 +96,16 @@ export function SupportHomePage() {
             setLoadingJoin(true);
 
             const session = await joinSupportSession(normalizedCode);
-            navigate(`/support/client/${encodeURIComponent(session.sessionCode)}`);
+
+            navigate(
+                `/support/client/${encodeURIComponent(session.sessionCode)}`,
+            );
         } catch (e) {
-            setError(e instanceof Error ? e.message : "Сессия техподдержки с таким кодом не найдена");
+            setError(
+                e instanceof Error
+                    ? e.message
+                    : "Сессия технической поддержки с таким кодом не найдена",
+            );
         } finally {
             setLoadingJoin(false);
         }
@@ -83,7 +121,10 @@ export function SupportHomePage() {
     }
 
     return (
-        <DashboardLayout searchValue={searchValue} onSearchChange={setSearchValue}>
+        <DashboardLayout
+            searchValue={searchValue}
+            onSearchChange={setSearchValue}
+        >
             <div className="px-5 py-10 lg:px-12">
                 <div className="mb-10 flex flex-wrap items-start justify-between gap-6">
                     <div>
@@ -97,19 +138,25 @@ export function SupportHomePage() {
                         </h1>
 
                         <p className="mt-4 max-w-3xl text-lg font-medium leading-8 text-slate-500">
-                            Оператор создаёт код сессии, клиент входит по коду со своего ПК,
-                            после чего можно смотреть экран, общаться в чате, отправлять файлы
-                            и запрашивать управление.
+                            Выберите, с какой стороны вы участвуете в сессии
+                            технической поддержки.
                         </p>
                     </div>
 
                     <button
                         type="button"
-                        onClick={() => navigate("/pcs")}
+                        onClick={() => {
+                            if (role) {
+                                returnToRoleSelection();
+                                return;
+                            }
+
+                            navigate("/pcs");
+                        }}
                         className="inline-flex h-14 items-center justify-center gap-3 rounded-2xl border border-slate-300 bg-white px-6 text-sm font-black text-slate-700 shadow-sm transition hover:bg-slate-50"
                     >
                         <ArrowLeft size={20} />
-                        Назад
+                        {role ? "Назад к выбору роли" : "Назад"}
                     </button>
                 </div>
 
@@ -125,8 +172,30 @@ export function SupportHomePage() {
                     </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-6 max-xl:grid-cols-1">
-                    <section className="rounded-[32px] border border-slate-200 bg-white p-8 shadow-sm">
+                {role === null && (
+                    <div className="grid grid-cols-2 gap-6 max-xl:grid-cols-1">
+                        <RoleCard
+                            icon={<Headphones size={38} />}
+                            title="Я оператор"
+                            text="Создайте новую сессию и передайте код клиенту. Привязанный ПК и запущенный агент оператору не требуются."
+                            buttonText="Войти как оператор"
+                            accent="blue"
+                            onClick={() => selectRole("operator")}
+                        />
+
+                        <RoleCard
+                            icon={<UserRound size={38} />}
+                            title="Я клиент"
+                            text="Введите код, который сообщил оператор. Для клиентской стороны потребуется зарегистрированный ПК с запущенным агентом."
+                            buttonText="Войти как клиент"
+                            accent="emerald"
+                            onClick={() => selectRole("client")}
+                        />
+                    </div>
+                )}
+
+                {role === "operator" && (
+                    <section className="mx-auto max-w-3xl rounded-[32px] border border-slate-200 bg-white p-8 shadow-sm">
                         <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-[24px] bg-blue-50 text-blue-700">
                             <Plus size={34} />
                         </div>
@@ -136,9 +205,15 @@ export function SupportHomePage() {
                         </h2>
 
                         <p className="mt-3 text-base font-medium leading-7 text-slate-500">
-                            Режим оператора: создайте код и передайте его клиенту.
-                            После входа клиента откроется рабочее место поддержки.
+                            Вы работаете как оператор. Ваш собственный ПК и агент
+                            для создания сессии не нужны.
                         </p>
+
+                        <div className="mt-5 rounded-3xl border border-blue-200 bg-blue-50 p-5 text-sm font-bold leading-6 text-blue-800">
+                            После создания передайте шестизначный код клиенту.
+                            Когда клиент подключится со своего ПК, его компьютер
+                            появится в рабочем месте оператора.
+                        </div>
 
                         <label className="mt-7 block text-sm font-black text-slate-700">
                             Название обращения
@@ -158,7 +233,9 @@ export function SupportHomePage() {
                             className="mt-5 inline-flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-blue-600 px-6 text-sm font-black text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:bg-slate-300"
                         >
                             <Headphones size={20} />
-                            {loadingCreate ? "Создание..." : "Создать сессию техподдержки"}
+                            {loadingCreate
+                                ? "Создание..."
+                                : "Создать сессию технической поддержки"}
                         </button>
 
                         {createdCode && (
@@ -173,12 +250,21 @@ export function SupportHomePage() {
                                     className="mt-3 inline-flex items-center gap-3 text-5xl font-black tracking-[0.18em] text-slate-950 max-sm:text-4xl"
                                 >
                                     {createdCode}
-                                    <ClipboardCopy size={28} className="text-blue-600" />
+                                    <ClipboardCopy
+                                        size={28}
+                                        className="text-blue-600"
+                                    />
                                 </button>
 
                                 <button
                                     type="button"
-                                    onClick={() => navigate(`/support/operator/${encodeURIComponent(createdCode)}`)}
+                                    onClick={() =>
+                                        navigate(
+                                            `/support/operator/${encodeURIComponent(
+                                                createdCode,
+                                            )}`,
+                                        )
+                                    }
                                     className="mt-6 inline-flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-slate-950 px-6 text-sm font-black text-white shadow-lg shadow-slate-950/15 transition hover:bg-slate-800"
                                 >
                                     <Monitor size={20} />
@@ -187,21 +273,26 @@ export function SupportHomePage() {
                             </div>
                         )}
                     </section>
+                )}
 
-                    <section className="rounded-[32px] border border-slate-200 bg-white p-8 shadow-sm">
+                {role === "client" && (
+                    <section className="mx-auto max-w-3xl rounded-[32px] border border-slate-200 bg-white p-8 shadow-sm">
                         <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-[24px] bg-emerald-50 text-emerald-700">
                             <LogIn size={34} />
                         </div>
 
                         <h2 className="text-3xl font-black text-slate-950">
-                            Войти как клиент
+                            Подключиться как клиент
                         </h2>
 
                         <p className="mt-3 text-base font-medium leading-7 text-slate-500">
-                            Режим клиента: введите код, который сообщил оператор.
-                            После подключения оператор сможет видеть экран, но управление
-                            будет доступно только после вашего разрешения.
+                            Введите код сессии, который сообщил оператор.
                         </p>
+
+                        <div className="mt-5 rounded-3xl border border-emerald-200 bg-emerald-50 p-5 text-sm font-bold leading-6 text-emerald-800">
+                            На клиентском компьютере должен быть установлен,
+                            зарегистрирован и запущен агент RemoDesk.
+                        </div>
 
                         <label className="mt-7 block text-sm font-black text-slate-700">
                             Код сессии
@@ -209,7 +300,13 @@ export function SupportHomePage() {
 
                         <input
                             value={joinCode}
-                            onChange={(event) => setJoinCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                            onChange={(event) =>
+                                setJoinCode(
+                                    event.target.value
+                                        .replace(/\D/g, "")
+                                        .slice(0, 6),
+                                )
+                            }
                             onKeyDown={(event) => {
                                 if (event.key === "Enter") {
                                     void handleJoinSession();
@@ -227,11 +324,67 @@ export function SupportHomePage() {
                             className="mt-5 inline-flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 px-6 text-sm font-black text-white shadow-lg shadow-emerald-600/20 transition hover:bg-emerald-700 disabled:bg-slate-300"
                         >
                             <ShieldCheck size={20} />
-                            {loadingJoin ? "Подключение..." : "Подключиться к поддержке"}
+                            {loadingJoin
+                                ? "Подключение..."
+                                : "Подключиться к сессии"}
                         </button>
                     </section>
-                </div>
+                )}
             </div>
         </DashboardLayout>
+    );
+}
+
+function RoleCard({
+                      icon,
+                      title,
+                      text,
+                      buttonText,
+                      accent,
+                      onClick,
+                  }: {
+    icon: ReactNode;
+    title: string;
+    text: string;
+    buttonText: string;
+    accent: "blue" | "emerald";
+    onClick: () => void;
+}) {
+    const styles =
+        accent === "blue"
+            ? {
+                icon: "bg-blue-50 text-blue-700",
+                button: "bg-blue-600 hover:bg-blue-700 shadow-blue-600/20",
+            }
+            : {
+                icon: "bg-emerald-50 text-emerald-700",
+                button:
+                    "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20",
+            };
+
+    return (
+        <article className="rounded-[32px] border border-slate-200 bg-white p-8 shadow-sm transition hover:-translate-y-1 hover:shadow-xl">
+            <div
+                className={`mb-6 flex h-16 w-16 items-center justify-center rounded-[24px] ${styles.icon}`}
+            >
+                {icon}
+            </div>
+
+            <h2 className="text-3xl font-black text-slate-950">
+                {title}
+            </h2>
+
+            <p className="mt-3 min-h-[84px] text-base font-medium leading-7 text-slate-500">
+                {text}
+            </p>
+
+            <button
+                type="button"
+                onClick={onClick}
+                className={`mt-7 inline-flex h-14 w-full items-center justify-center rounded-2xl px-6 text-sm font-black text-white shadow-lg transition ${styles.button}`}
+            >
+                {buttonText}
+            </button>
+        </article>
     );
 }
