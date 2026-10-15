@@ -28,12 +28,6 @@ export default defineConfig({
                 secure: false,
             },
 
-            "/pcs": {
-                target: backendTarget,
-                changeOrigin: true,
-                secure: false,
-            },
-
             "/ws": {
                 target: backendTarget,
                 ws: true,
