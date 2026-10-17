@@ -89,17 +89,24 @@ export function RemoteAccessPage() {
     const [controlEnabled, setControlEnabled] = useState(false);
     const [selectedResolution, setSelectedResolution] = useState("1280x720");
 
-    const {
-        status: socketStatus,
-        sendCommand,
-        sendSettings,
-    } = useRemoteSocket();
-
     const pcNameFromUrl = searchParams.get("pcName");
     const profile = searchParams.get("profile") || "personal";
 
     const pcName = pc?.name || pcNameFromUrl || "Remote PC";
     const numericPcId = Number(pcId);
+
+    const {
+        status: socketStatus,
+        watchStatus,
+        sendCommand,
+        sendSettings,
+    } = useRemoteSocket({
+        pcId: numericPcId,
+        pcName,
+        profile,
+        educationCode: searchParams.get("educationCode") || undefined,
+        supportCode: searchParams.get("supportCode") || undefined,
+    });
 
     useEffect(() => {
         async function loadPc() {
@@ -243,6 +250,7 @@ export function RemoteAccessPage() {
 
                     <div className="flex flex-wrap items-center gap-3">
                         <SocketBadge status={socketStatus} />
+                        {watchStatus === "denied" && <span className="text-sm font-bold text-red-600">Просмотр запрещён</span>}
                         <StatusBadge status={pc?.status || null} />
 
                         <button

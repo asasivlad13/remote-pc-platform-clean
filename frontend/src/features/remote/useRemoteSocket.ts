@@ -149,11 +149,53 @@ function normalizeCommandAction(action: string): string {
     return action;
 }
 
-export function useRemoteSocket() {
+export type RemoteWatchTarget = {
+    pcId: number;
+    pcName?: string;
+    profile?: string;
+    educationCode?: string;
+    supportCode?: string;
+    mode?: string;
+};
+
+type WatchStatus = "idle" | "pending" | "accepted" | "denied";
+
+function getWatchKey(target: RemoteWatchTarget): string {
+    return [target.pcId, inferProfile(target.profile),
+        target.educationCode || inferEducationCode() || "", target.supportCode || ""].join("|");
+}
+
+export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
     const socketRef = useRef<WebSocket | null>(null);
     const reconnectTimerRef = useRef<number | null>(null);
     const disposedRef = useRef(false);
     const watchedKeyRef = useRef<string>("");
+    const acceptedKeyRef = useRef<string>("");
+    const watchTargetRef = useRef<RemoteWatchTarget | undefined>(watchTarget);
+    watchTargetRef.current = watchTarget;
+    const [watchStatus, setWatchStatus] = useState<WatchStatus>("idle");
+
+    const requestWatch = useCallback((target: RemoteWatchTarget): boolean => {
+        const socket = socketRef.current;
+        if (!socket || socket.readyState !== WebSocket.OPEN || !Number.isSafeInteger(target.pcId) || target.pcId <= 0) {
+            return false;
+        }
+        const key = getWatchKey(target);
+        if (watchedKeyRef.current === key) return true;
+        acceptedKeyRef.current = "";
+        watchedKeyRef.current = key;
+        setWatchStatus("pending");
+        socket.send(JSON.stringify({
+            type: "watch", pcId: target.pcId, token: getAuthToken(),
+            pcName: target.pcName || "Remote PC", profile: inferProfile(target.profile),
+            platform: navigator.platform, browser: navigator.userAgent,
+            mode: target.mode || "React control",
+            educationCode: target.educationCode || inferEducationCode(),
+            supportCode: target.supportCode, username: getUsername(),
+        }));
+        console.info("REMOTE_WATCH_SENT", target.pcId, inferProfile(target.profile));
+        return true;
+    }, []);
 
     const [status, setStatus] = useState<RemoteSocketStatus>("connecting");
     const [lastMessage, setLastMessage] = useState<string | null>(null);
@@ -177,6 +219,10 @@ export function useRemoteSocket() {
 
             socket.onopen = () => {
                 watchedKeyRef.current = "";
+                acceptedKeyRef.current = "";
+                setWatchStatus("idle");
+                const target = watchTargetRef.current;
+                if (target) requestWatch(target);
                 setStatus("connected");
                 console.log("REMOTE_SOCKET_CONNECTED");
             };
@@ -190,7 +236,21 @@ export function useRemoteSocket() {
                             type?: string;
                             message?: string;
                             action?: string;
+                            pcId?: number;
                         };
+
+                        if (json.type === "watch_accepted") {
+                            const target = watchTargetRef.current;
+                            if (target && json.pcId === target.pcId && watchedKeyRef.current === getWatchKey(target)) {
+                                acceptedKeyRef.current = watchedKeyRef.current;
+                                setWatchStatus("accepted");
+                                console.info("REMOTE_WATCH_ACCEPTED", json.pcId);
+                            }
+                        } else if (json.type === "watch_denied") {
+                            acceptedKeyRef.current = "";
+                            setWatchStatus("denied");
+                            console.warn("REMOTE_WATCH_DENIED", json.message || "Access denied");
+                        }
 
                         if (json.type === "command_denied") {
                             console.warn(
@@ -211,6 +271,8 @@ export function useRemoteSocket() {
             socket.onclose = () => {
                 socketRef.current = null;
                 watchedKeyRef.current = "";
+                acceptedKeyRef.current = "";
+                setWatchStatus("idle");
 
                 if (disposedRef.current) {
                     return;
@@ -248,7 +310,21 @@ export function useRemoteSocket() {
             socketRef.current?.close();
             socketRef.current = null;
         };
-    }, []);
+    }, [requestWatch]);
+
+    const targetPcId = watchTarget?.pcId;
+    const targetPcName = watchTarget?.pcName;
+    const targetProfile = watchTarget?.profile;
+    const targetEducationCode = watchTarget?.educationCode;
+    const targetSupportCode = watchTarget?.supportCode;
+    const targetMode = watchTarget?.mode;
+
+    useEffect(() => {
+        const target = watchTargetRef.current;
+        if (!target || !Number.isSafeInteger(target.pcId) || target.pcId <= 0) return;
+        if (acceptedKeyRef.current !== getWatchKey(target)) setWatchStatus("idle");
+        requestWatch(target);
+    }, [targetPcId, targetPcName, targetProfile, targetEducationCode, targetSupportCode, targetMode, requestWatch]);
 
     const sendJson = useCallback((payload: unknown) => {
         const socket = socketRef.current;
@@ -260,61 +336,14 @@ export function useRemoteSocket() {
         socket.send(JSON.stringify(payload));
     }, []);
 
-    const ensureWatch = useCallback(
-        ({
-             pcId,
-             pcName,
-             profile,
-             educationCode,
-             supportCode,
-             mode,
-         }: {
-            pcId: number;
-            pcName?: string;
-            profile?: string;
-            educationCode?: string;
-            supportCode?: string;
-            mode?: string;
-        }) => {
-            const socket = socketRef.current;
-
-            if (!socket || socket.readyState !== WebSocket.OPEN) {
-                throw new Error("WebSocket is not connected");
-            }
-
-            const normalizedProfile = inferProfile(profile);
-            const resolvedEducationCode = educationCode || inferEducationCode();
-            const watchKey = [
-                pcId,
-                normalizedProfile,
-                resolvedEducationCode || "",
-                supportCode || "",
-            ].join("|");
-
-            if (watchedKeyRef.current === watchKey) {
-                return;
-            }
-
-            socket.send(
-                JSON.stringify({
-                    type: "watch",
-                    pcId,
-                    token: getAuthToken(),
-                    pcName: pcName || "Remote PC",
-                    profile: normalizedProfile,
-                    platform: navigator.platform,
-                    browser: navigator.userAgent,
-                    mode: mode || "React control",
-                    educationCode: resolvedEducationCode,
-                    supportCode,
-                    username: getUsername(),
-                }),
-            );
-
-            watchedKeyRef.current = watchKey;
-        },
-        [],
-    );
+    const ensureWatch = useCallback((target: RemoteWatchTarget) => {
+        if (acceptedKeyRef.current === getWatchKey(target) && socketRef.current?.readyState === WebSocket.OPEN) {
+            return;
+        }
+        // Запрос просмотра идёт прежде команд; до подтверждения backend команды не отправляем.
+        requestWatch(target);
+        throw new Error("Remote watch has not been authorized yet");
+    }, [requestWatch]);
 
     const sendCommand = useCallback(
         (payload: SendCommandPayload) => {
@@ -560,6 +589,7 @@ export function useRemoteSocket() {
     }, [sendMetrics]);
     return {
         status,
+        watchStatus,
         lastMessage,
         sendCommand,
         sendSettings,

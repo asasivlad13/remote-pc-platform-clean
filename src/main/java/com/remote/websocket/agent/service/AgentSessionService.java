@@ -6,6 +6,7 @@ import com.remote.pc.model.Pc;
 import com.remote.pc.model.PcConnectionStatus;
 import com.remote.pc.repository.PcRepository;
 import com.remote.websocket.common.WebSocketMessageSender;
+import com.remote.websocket.client.service.VideoStreamControlService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.socket.TextMessage;
@@ -39,13 +40,15 @@ public class AgentSessionService {
     private final PcRepository pcRepository;
     private final AgentSessionRegistry agentSessionRegistry;
     private final WebSocketMessageSender webSocketMessageSender;
+    private final VideoStreamControlService videoStreamControlService;
 
     public AgentSessionService(
             AgentAuthenticationService agentAuthenticationService,
             AgentPcRegistrationService agentPcRegistrationService,
             PcRepository pcRepository,
             AgentSessionRegistry agentSessionRegistry,
-            WebSocketMessageSender webSocketMessageSender
+            WebSocketMessageSender webSocketMessageSender,
+            VideoStreamControlService videoStreamControlService
     ) {
         this.agentAuthenticationService =
                 agentAuthenticationService;
@@ -61,6 +64,9 @@ public class AgentSessionService {
 
         this.webSocketMessageSender =
                 webSocketMessageSender;
+
+        this.videoStreamControlService =
+                videoStreamControlService;
     }
 
     public void register(
@@ -361,6 +367,11 @@ public class AgentSessionService {
                                 + "}"
                 )
         );
+
+        // Уведомление registered отправлено первым. Следующее сообщение
+        // video_control обрабатывается агентом после подтверждения регистрации.
+        // Если зрители остались во время переподключения, запросим видео.
+        videoStreamControlService.agentRegistered(pcId);
 
         log.info(
                 "Agent registered: pcId={}, pcName={}, installationId={}, agentVersion={}, protocolVersion={}, email={}, authMode={}",

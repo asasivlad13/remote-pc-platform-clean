@@ -72,12 +72,20 @@ export function EducationStreamPanel({
 
     const {
         status: socketStatus,
+        watchStatus,
         sendMouseMove,
         sendMouseDown,
         sendMouseWheel,
         sendKeyDown,
         sendKeyUp,
-    } = useRemoteSocket();
+    } = useRemoteSocket(stablePc?.id ? {
+        pcId: stablePc.id,
+        pcName: stablePc.name || title,
+        profile: controlProfile || getEducationControlProfile(),
+        educationCode: controlEducationCode || getEducationCodeFromUrl(),
+        supportCode: controlSupportCode,
+        mode: "Education stream",
+    } : undefined);
 
     const {
         videoRef,
@@ -474,6 +482,7 @@ export function EducationStreamPanel({
                     )}
 
                     <StatusPill status={videoStatus} />
+                    {watchStatus === "denied" && <span className="text-sm font-bold text-red-300">Просмотр запрещён</span>}
 
                     <span
                         className={

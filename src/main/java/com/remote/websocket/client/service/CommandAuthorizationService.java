@@ -1,10 +1,13 @@
 package com.remote.websocket.client.service;
 
-import tools.jackson.databind.JsonNode;
+import com.remote.education.model.EducationSession;
+import com.remote.education.model.EducationSessionStatus;
+import com.remote.education.repository.EducationSessionRepository;
 import com.remote.education.service.EducationControlService;
 import com.remote.service.SessionPermissionService;
 import com.remote.support.service.SupportSessionService;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
 
 import static com.remote.common.ServerConstants.*;
 
@@ -13,52 +16,87 @@ public class CommandAuthorizationService {
 
     private final SessionPermissionService sessionPermissionService;
     private final EducationControlService educationControlService;
+    private final EducationSessionRepository educationSessionRepository;
     private final SupportSessionService supportSessionService;
 
-    public CommandAuthorizationService(SessionPermissionService sessionPermissionService,
-                                       EducationControlService educationControlService,
-                                       SupportSessionService supportSessionService) {
+    public CommandAuthorizationService(
+            SessionPermissionService sessionPermissionService,
+            EducationControlService educationControlService,
+            EducationSessionRepository educationSessionRepository,
+            SupportSessionService supportSessionService
+    ) {
         this.sessionPermissionService = sessionPermissionService;
         this.educationControlService = educationControlService;
+        this.educationSessionRepository = educationSessionRepository;
         this.supportSessionService = supportSessionService;
     }
 
-    public boolean isAllowed(String profile,
-                             String action,
-                             String username,
-                             Long pcId,
-                             JsonNode json) {
+    public boolean isAllowed(
+            String profile,
+            String action,
+            String username,
+            Long pcId,
+            JsonNode json
+    ) {
+        if (profile == null || action == null || action.isBlank()
+                || username == null || username.isBlank()
+                || "unknown".equals(username)
+                || pcId == null || pcId <= 0 || json == null) {
+            return false;
+        }
 
+        // Обязательно: WebSocketClientHandler должен предварительно
+        // проверять авторизованный watch на тот же pcId.
         if (PROFILE_PERSONAL.equals(profile)) {
             return sessionPermissionService.isCommandAllowed(profile, action)
                     || isGamepadAction(action);
         }
 
         if (PROFILE_EDUCATION_STUDENT.equals(profile)) {
-            String educationCode = json.has("educationCode")
-                    ? json.get("educationCode").asString()
-                    : null;
+            String educationCode = readCode(json, "educationCode");
+            if (educationCode == null || !isRemoteControlAction(action)) {
+                return false;
+            }
 
-            return educationCode != null
-                    && !educationCode.isBlank()
-                    && !"unknown".equals(username)
-                    && isRemoteControlAction(action)
-                    && educationControlService.hasControlInSession(username, educationCode);
+            EducationSession session = educationSessionRepository
+                    .findBySessionCode(educationCode)
+                    .orElse(null);
+
+            if (session == null
+                    || session.getStatus() != EducationSessionStatus.ACTIVE
+                    || session.getTeacherPc() == null
+                    || !pcId.equals(session.getTeacherPc().getId())) {
+                return false;
+            }
+
+            // Проверка участия и действующего разрешения на управление.
+            return educationControlService.hasControlInSession(
+                    username,
+                    educationCode
+            );
         }
 
         if (PROFILE_SUPPORT_OPERATOR_VIEW_CLIENT.equals(profile)) {
-            String supportCode = json.has("supportCode")
-                    ? json.get("supportCode").asString()
-                    : null;
-
+            String supportCode = readCode(json, "supportCode");
             return supportCode != null
-                    && !supportCode.isBlank()
-                    && !"unknown".equals(username)
                     && isRemoteControlAction(action)
-                    && supportSessionService.hasOperatorControl(username, supportCode, pcId);
+                    && supportSessionService.hasOperatorControl(
+                    username,
+                    supportCode,
+                    pcId
+            );
         }
 
         return false;
+    }
+
+    private String readCode(JsonNode json, String field) {
+        JsonNode node = json.get(field);
+        if (node == null || !node.isTextual()) {
+            return null;
+        }
+        String code = node.asString().trim();
+        return code.isEmpty() ? null : code;
     }
 
     private boolean isGamepadAction(String action) {

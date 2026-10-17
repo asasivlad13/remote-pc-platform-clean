@@ -139,65 +139,47 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
             return;
         }
 
-        if ("remote_file_list".equals(type)) {
-            String profile =
-                    normalizeConnectionProfile(
-                            clientSessionService.getProfile(
-                                    session.getId()
-                            )
-                    );
+        if ("remote_file_list".equals(type)
+                || "remote_file_download".equals(type)) {
+            Long pcId = parsePcId(json);
+            if (!isAuthorizedPc(session, pcId)) {
+                sendDenied(session, "file_denied", "No authorized watch for this PC");
+                return;
+            }
 
-            String username =
-                    clientSessionService.getUsername(
-                            session.getId()
-                    );
+            String profile = clientSessionService.getProfile(session.getId());
+            String username = clientSessionService.getUsername(session.getId());
 
-            remoteFileWebSocketService.handleRemoteFileList(
-                    session,
-                    json,
-                    profile,
-                    username
-            );
-            return;
-        }
-
-        if ("remote_file_download".equals(type)) {
-            String profile =
-                    normalizeConnectionProfile(
-                            clientSessionService.getProfile(
-                                    session.getId()
-                            )
-                    );
-
-            String username =
-                    clientSessionService.getUsername(
-                            session.getId()
-                    );
-
-            remoteFileWebSocketService.handleRemoteFileDownload(
-                    session,
-                    json,
-                    profile,
-                    username
-            );
+            if ("remote_file_list".equals(type)) {
+                remoteFileWebSocketService.handleRemoteFileList(
+                        session, json, profile, username
+                );
+            } else {
+                remoteFileWebSocketService.handleRemoteFileDownload(
+                        session, json, profile, username
+                );
+            }
             return;
         }
 
         if ("settings".equals(type)) {
-            Long pcId =
-                    json.get("pcId").asLong();
+            Long pcId = parsePcId(json);
+            String profile = clientSessionService.getProfile(session.getId());
 
-            commandDispatchService.sendSettings(
-                    pcId,
-                    json
-            );
+            // Настройки пока разрешены только владельцу через personal.
+            // Для education/support понадобится отдельная permission policy.
+            if (!isAuthorizedPc(session, pcId)
+                    || !PROFILE_PERSONAL.equals(profile)) {
+                sendDenied(session, "settings_denied", "Settings are not allowed");
+                return;
+            }
 
+            commandDispatchService.sendSettings(pcId, json);
             webSocketMessageSender.send(
                     session,
-                    new TextMessage(
-                            "{\"type\":\"settings_applied\"}"
-                    )
+                    new TextMessage("{\"type\":\"settings_applied\"}")
             );
+            return;
         }
     }
 
@@ -213,21 +195,20 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
             WebSocketSession session,
             JsonNode json
     ) throws IOException {
-        if (!json.has("pcId") || !json.has("action")) {
-            webSocketMessageSender.send(
-                    session,
-                    new TextMessage(
-                            "{\"type\":\"error\",\"message\":\"Invalid command payload\"}"
-                    )
-            );
+        Long pcId = parsePcId(json);
+        JsonNode actionNode = json.get("action");
+        if (pcId == null || actionNode == null
+                || !actionNode.isTextual()
+                || actionNode.asString().isBlank()) {
+            sendDenied(session, "command_denied", "Invalid command payload");
             return;
         }
 
-        Long pcId =
-                json.get("pcId").asLong();
-
-        String action =
-                json.get("action").asString();
+        String action = actionNode.asString();
+        if (!isAuthorizedPc(session, pcId)) {
+            sendDenied(session, "command_denied", "No authorized watch for this PC");
+            return;
+        }
 
         String profile =
                 normalizeConnectionProfile(
@@ -349,6 +330,35 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
                 session.getId(),
                 status
         );
+    }
+
+    private Long parsePcId(JsonNode json) {
+        if (json == null) {
+            return null;
+        }
+        JsonNode node = json.get("pcId");
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToLong()) {
+            return null;
+        }
+        long value = node.asLong();
+        return value > 0 ? value : null;
+    }
+
+    private boolean isAuthorizedPc(WebSocketSession session, Long pcId) {
+        return pcId != null
+                && clientSessionService.isWatchingPc(session.getId(), pcId);
+    }
+
+    private void sendDenied(
+            WebSocketSession session,
+            String type,
+            String message
+    ) throws IOException {
+        String json = objectMapper.createObjectNode()
+                .put("type", type)
+                .put("message", message)
+                .toString();
+        webSocketMessageSender.send(session, new TextMessage(json));
     }
 
     private String normalizeConnectionProfile(String profile) {

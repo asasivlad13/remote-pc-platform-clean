@@ -1,10 +1,7 @@
 package com.remote.websocket.client.service;
 
-import com.remote.auth.service.AuthSessionSecurityService;
 import com.remote.core.model.User;
-import com.remote.core.repository.UserRepository;
 import com.remote.pc.model.Pc;
-import com.remote.pc.repository.PcRepository;
 import com.remote.remoteaccess.model.RemoteSession;
 import com.remote.remoteaccess.repository.RemoteSessionRepository;
 import com.remote.websocket.agent.AgentWebSocketHandler;
@@ -23,32 +20,24 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import static com.remote.common.ServerConstants.PROFILE_PERSONAL;
 
 @Slf4j
 @Service
 public class ClientSessionService {
 
-    private static final String UNKNOWN_USER =
-            "unknown";
+    private static final String UNKNOWN_USER = "unknown";
 
-    private final PcRepository pcRepository;
-    private final UserRepository userRepository;
     private final RemoteSessionRepository remoteSessionRepository;
     private final AgentWebSocketHandler agentWebSocketHandler;
-    private final AuthSessionSecurityService authSessionSecurityService;
-    private final ClientViewerRegistry clientViewerRegistry;
+    private final VideoStreamControlService videoStreamControlService;
     private final LastFrameCache lastFrameCache;
     private final WebSocketMessageSender webSocketMessageSender;
+    private final WatchAuthorizationService watchAuthorizationService;
 
-    /*
-     * WebSocketSession id является только runtime-
-     * идентификатором соединения.
-     *
-     * Здесь он связывается с постоянной строкой
-     * RemoteSession в БД.
-     */
     private final Map<String, Long> remoteSessionIds =
+            new ConcurrentHashMap<>();
+
+    private final Map<String, Long> sessionPcIds =
             new ConcurrentHashMap<>();
 
     private final Map<String, String> sessionProfiles =
@@ -67,20 +56,15 @@ public class ClientSessionService {
             new ConcurrentHashMap<>();
 
     public ClientSessionService(
-            PcRepository pcRepository,
-            UserRepository userRepository,
             RemoteSessionRepository remoteSessionRepository,
             @Lazy AgentWebSocketHandler agentWebSocketHandler,
-            AuthSessionSecurityService authSessionSecurityService,
-            ClientViewerRegistry clientViewerRegistry,
+            VideoStreamControlService videoStreamControlService,
             LastFrameCache lastFrameCache,
-            WebSocketMessageSender webSocketMessageSender
+            WebSocketMessageSender webSocketMessageSender,
+            WatchAuthorizationService watchAuthorizationService
     ) {
-        this.pcRepository =
-                pcRepository;
-
-        this.userRepository =
-                userRepository;
+        this.watchAuthorizationService =
+                watchAuthorizationService;
 
         this.remoteSessionRepository =
                 remoteSessionRepository;
@@ -88,11 +72,8 @@ public class ClientSessionService {
         this.agentWebSocketHandler =
                 agentWebSocketHandler;
 
-        this.authSessionSecurityService =
-                authSessionSecurityService;
-
-        this.clientViewerRegistry =
-                clientViewerRegistry;
+        this.videoStreamControlService =
+                videoStreamControlService;
 
         this.lastFrameCache =
                 lastFrameCache;
@@ -106,131 +87,76 @@ public class ClientSessionService {
             JsonNode json,
             String profile
     ) throws IOException {
+        // Любой новый watch инвалидирует старый доступ,
+        // включая случай отказа в новом запросе.
+        closeSession(session);
 
-        Long pcId =
-                json.get("pcId")
-                        .asLong();
-
-        clientViewerRegistry.addViewer(
-                pcId,
-                session
-        );
-
-        String username =
-                extractUsernameFromJson(
-                        json
-                );
-
-        sessionUsernames.put(
-                session.getId(),
-                username
-        );
-
-        sessionProfiles.put(
-                session.getId(),
-                profile
-        );
-
-        String clientIp =
-                extractClientIp(
-                        session
-                );
-
-        String clientInfo =
-                extractClientInfo(
-                        json
-                );
-
-        String mode =
-                json.has("mode")
-                        ? json.get("mode")
-                        .asString()
-                        : "Control";
-
-        Pc pc =
-                pcRepository
-                        .findById(
-                                pcId
-                        )
-                        .orElse(null);
-
-        if (pc != null) {
-            RemoteSession remoteSession =
-                    createRemoteSession(
-                            pc,
-                            username,
-                            profile,
-                            mode,
-                            clientIp,
-                            clientInfo
-                    );
-
-            RemoteSession saved =
-                    remoteSessionRepository
-                            .save(
-                                    remoteSession
-                            );
-
-            remoteSessionIds.put(
-                    session.getId(),
-                    saved.getId()
+        var authorized = watchAuthorizationService.authorize(json, profile);
+        if (authorized.isEmpty()) {
+            webSocketMessageSender.send(
+                    session,
+                    new TextMessage(
+                            "{\"type\":\"watch_denied\","
+                                    + "\"message\":\"Доступ к компьютеру запрещён\"}"
+                    )
             );
-
-            fpsSum.put(
-                    session.getId(),
-                    0.0
-            );
-
-            latencySum.put(
-                    session.getId(),
-                    0.0
-            );
-
-            metricsCount.put(
-                    session.getId(),
-                    0
-            );
-
-            String notificationMessage =
-                    "К вашему ПК \""
-                            + pc.getName()
-                            + "\" подключился: "
-                            + username
-                            + " | Сценарий: "
-                            + profile
-                            + " | IP: "
-                            + clientIp
-                            + " | Устройство: "
-                            + clientInfo;
-
-            agentWebSocketHandler
-                    .sendNotificationToAgent(
-                            pcId,
-                            notificationMessage
-                    );
-
-            log.info(
-                    "Remote session started: remoteSessionId={}, sessionId={}, username={}, pcId={}, profile={}",
-                    saved.getId(),
-                    saved.getSessionId(),
-                    username,
-                    pcId,
-                    profile
-            );
+            return;
         }
 
-        String lastFrame =
-                lastFrameCache.get(
-                        pcId
-                );
+        var access = authorized.get();
+        Pc pc = access.pc();
+        Long pcId = pc.getId();
+        String username = access.user().getEmail();
 
+        String clientIp = extractClientIp(session);
+        String clientInfo = extractClientInfo(json);
+        String mode = json.has("mode") && !json.get("mode").isNull()
+                ? json.get("mode").asString("Control")
+                : "Control";
+
+        RemoteSession remoteSession = createRemoteSession(
+                pc, access.user(), profile, mode, clientIp, clientInfo
+        );
+        RemoteSession saved = remoteSessionRepository.save(remoteSession);
+
+        remoteSessionIds.put(session.getId(), saved.getId());
+        sessionPcIds.put(session.getId(), pcId);
+        sessionUsernames.put(session.getId(), username);
+        sessionProfiles.put(session.getId(), profile);
+        fpsSum.put(session.getId(), 0.0);
+        latencySum.put(session.getId(), 0.0);
+        metricsCount.put(session.getId(), 0);
+
+        // Зритель регистрируется только после успешной авторизации.
+        videoStreamControlService.viewerJoined(pcId, session);
+
+        String notificationMessage =
+                "К вашему ПК \"" + pc.getName() + "\" подключился: "
+                        + username + " | Сценарий: " + profile
+                        + " | IP: " + clientIp
+                        + " | Устройство: " + clientInfo;
+
+        agentWebSocketHandler.sendNotificationToAgent(
+                pcId, notificationMessage
+        );
+
+        log.info(
+                "Remote session started: remoteSessionId={}, sessionId={}, username={}, pcId={}, profile={}",
+                saved.getId(), saved.getSessionId(), username, pcId, profile
+        );
+
+        webSocketMessageSender.send(
+                session,
+                new TextMessage("{\"type\":\"watch_accepted\",\"pcId\":" + pcId + "}")
+        );
+
+        String lastFrame = lastFrameCache.get(pcId);
         if (lastFrame != null) {
             webSocketMessageSender.send(
                     session,
                     new TextMessage(
                             "{\"type\":\"frame\",\"image\":\""
-                                    + lastFrame
-                                    + "\"}"
+                                    + lastFrame + "\"}"
                     )
             );
         }
@@ -340,10 +266,9 @@ public class ClientSessionService {
                         session.getId()
                 );
 
-        clientViewerRegistry
-                .removeSessionEverywhere(
-                        session
-                );
+        videoStreamControlService.viewerDisconnected(session);
+
+        sessionPcIds.remove(session.getId());
 
         sessionProfiles.remove(
                 session.getId()
@@ -415,11 +340,7 @@ public class ClientSessionService {
     public String getProfile(
             String sessionId
     ) {
-        return sessionProfiles
-                .getOrDefault(
-                        sessionId,
-                        PROFILE_PERSONAL
-                );
+        return sessionProfiles.get(sessionId);
     }
 
     public String getUsername(
@@ -432,101 +353,33 @@ public class ClientSessionService {
                 );
     }
 
+    // Для последующей защиты команд, настроек и файлов.
+    // Пока WebSocketClientHandler должен вызывать эту проверку отдельно.
+    public boolean isWatchingPc(String sessionId, Long pcId) {
+        return pcId != null && pcId.equals(sessionPcIds.get(sessionId));
+    }
+
     private RemoteSession createRemoteSession(
             Pc pc,
-            String username,
+            User user,
             String profile,
             String mode,
             String clientIp,
             String clientInfo
     ) {
-        RemoteSession remoteSession =
-                new RemoteSession();
-
-        remoteSession.setPc(
-                pc
-        );
-
-        remoteSession.setPcName(
-                pc.getName()
-        );
-
-        remoteSession.setProfile(
-                profile
-        );
-
-        remoteSession.setMode(
-                normalizeMode(
-                        mode
-                )
-        );
-
-        remoteSession.setClientIp(
-                clientIp
-        );
-
-        remoteSession.setClientInfo(
-                clientInfo
-        );
-
-        remoteSession.setAvgFps(
-                0.0
-        );
-
-        remoteSession.setAvgLatency(
-                0.0
-        );
-
-        remoteSession.setFilesSent(
-                0
-        );
-
-        if (!UNKNOWN_USER.equals(
-                username
-        )) {
-            remoteSession.setUserEmail(
-                    username
-            );
-
-            User user =
-                    userRepository
-                            .findByEmail(
-                                    username
-                            )
-                            .orElse(null);
-
-            remoteSession.setUser(
-                    user
-            );
-        }
-
+        RemoteSession remoteSession = new RemoteSession();
+        remoteSession.setPc(pc);
+        remoteSession.setPcName(pc.getName());
+        remoteSession.setProfile(profile);
+        remoteSession.setMode(normalizeMode(mode));
+        remoteSession.setClientIp(clientIp);
+        remoteSession.setClientInfo(clientInfo);
+        remoteSession.setAvgFps(0.0);
+        remoteSession.setAvgLatency(0.0);
+        remoteSession.setFilesSent(0);
+        remoteSession.setUserEmail(user.getEmail());
+        remoteSession.setUser(user);
         return remoteSession;
-    }
-
-    private String extractUsernameFromJson(
-            JsonNode json
-    ) {
-        if (!json.has("token")) {
-            return UNKNOWN_USER;
-        }
-
-        String token =
-                json.get("token")
-                        .asString();
-
-        if (token == null
-                || token.isBlank()) {
-
-            return UNKNOWN_USER;
-        }
-
-        return authSessionSecurityService
-                .validateAndExtractEmail(
-                        token
-                )
-                .orElse(
-                        UNKNOWN_USER
-                );
     }
 
     private String extractClientIp(
