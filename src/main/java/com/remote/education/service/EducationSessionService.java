@@ -13,6 +13,8 @@ import com.remote.education.repository.EducationSessionRepository;
 import com.remote.pc.model.Pc;
 import com.remote.pc.repository.PcRepository;
 import org.springframework.http.HttpStatus;
+import org.springframework.context.ApplicationEventPublisher;
+import com.remote.websocket.client.service.EducationWatchRevokedEvent;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,15 +32,18 @@ public class EducationSessionService {
     private final EducationSessionParticipantRepository participantRepository;
 
     private final SecureRandom secureRandom = new SecureRandom();
+    private final ApplicationEventPublisher eventPublisher;
 
     public EducationSessionService(EducationSessionRepository educationSessionRepository,
                                    UserRepository userRepository,
                                    PcRepository pcRepository,
-                                   EducationSessionParticipantRepository participantRepository) {
+                                   EducationSessionParticipantRepository participantRepository,
+                                   ApplicationEventPublisher eventPublisher) {
         this.educationSessionRepository = educationSessionRepository;
         this.userRepository = userRepository;
         this.pcRepository = pcRepository;
         this.participantRepository = participantRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -142,11 +147,17 @@ public class EducationSessionService {
             throw forbidden("ONLY_TEACHER_CAN_FINISH_SESSION", "Только преподаватель может завершить эту сессию");
         }
 
-        if (session.getStatus() != EducationSessionStatus.FINISHED) {
+        boolean newlyFinished = session.getStatus() != EducationSessionStatus.FINISHED;
+        if (newlyFinished) {
             session.finish();
         }
 
         EducationSession saved = educationSessionRepository.save(session);
+        if (newlyFinished) {
+            // Delivered by @TransactionalEventListener only after transaction commit.
+            eventPublisher.publishEvent(new EducationWatchRevokedEvent(
+                    saved.getId(), saved.getTeacherPc().getId()));
+        }
         initializeForResponse(saved);
 
         return saved;

@@ -29,11 +29,9 @@ import {
     type GamepadLayoutItem,
 } from "../features/mobileRemote/gamepadLayout";
 import {
-    DEFAULT_MOBILE_SCREEN_CONTROL_SETTINGS,
     loadMobileScreenControlSettings,
     resetMobileScreenControlSettings,
     saveMobileScreenControlSettings,
-    type MobileScreenControlMode,
     type MobileScreenControlSettings,
 } from "../features/mobileRemote/mobileControlSettings";
 import {

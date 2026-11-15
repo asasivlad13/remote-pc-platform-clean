@@ -18,6 +18,7 @@ import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.concurrent.ConcurrentHashMap;
 
 
@@ -39,6 +40,9 @@ public class ClientSessionService {
 
     private final Map<String, Long> sessionPcIds =
             new ConcurrentHashMap<>();
+
+    // Trusted education session ID returned by WatchAuthorizationService.
+    private final Map<String, Long> sessionEducationIds = new ConcurrentHashMap<>();
 
     private final Map<String, String> sessionProfiles =
             new ConcurrentHashMap<>();
@@ -82,7 +86,7 @@ public class ClientSessionService {
                 webSocketMessageSender;
     }
 
-    public void handleWatch(
+    public synchronized void handleWatch(
             WebSocketSession session,
             JsonNode json,
             String profile
@@ -121,6 +125,9 @@ public class ClientSessionService {
 
         remoteSessionIds.put(session.getId(), saved.getId());
         sessionPcIds.put(session.getId(), pcId);
+        if (access.educationSessionId() != null) {
+            sessionEducationIds.put(session.getId(), access.educationSessionId());
+        }
         sessionUsernames.put(session.getId(), username);
         sessionProfiles.put(session.getId(), profile);
         fpsSum.put(session.getId(), 0.0);
@@ -258,7 +265,7 @@ public class ClientSessionService {
                 );
     }
 
-    public void closeSession(
+    public synchronized void closeSession(
             WebSocketSession session
     ) {
         Long remoteSessionId =
@@ -269,6 +276,7 @@ public class ClientSessionService {
         videoStreamControlService.viewerDisconnected(session);
 
         sessionPcIds.remove(session.getId());
+        sessionEducationIds.remove(session.getId());
 
         sessionProfiles.remove(
                 session.getId()
@@ -357,6 +365,47 @@ public class ClientSessionService {
     // Пока WebSocketClientHandler должен вызывать эту проверку отдельно.
     public boolean isWatchingPc(String sessionId, Long pcId) {
         return pcId != null && pcId.equals(sessionPcIds.get(sessionId));
+    }
+
+    /** True only for a watch authenticated against this exact education session. */
+    public boolean isWatchingEducationSession(String sessionId, Long educationSessionId) {
+        return educationSessionId != null
+                && educationSessionId.equals(sessionEducationIds.get(sessionId));
+    }
+
+    /**
+     * Revoke only a viewer whose currently active watch belongs to this education session.
+     * Synchronizes with handleWatch to avoid revoking a newly replaced watch.
+     */
+    public synchronized boolean revokeEducationViewer(
+            WebSocketSession viewer,
+            Long educationSessionId,
+            Consumer<WebSocketSession> closeSignalling
+    ) {
+        if (viewer == null || educationSessionId == null || closeSignalling == null
+                || !educationSessionId.equals(sessionEducationIds.get(viewer.getId()))) {
+            return false;
+        }
+
+        try {
+            closeSignalling.accept(viewer);
+        } catch (RuntimeException ex) {
+            log.warn("Unable to close signalling for revoked education viewer: sessionId={}",
+                    viewer.getId(), ex);
+        }
+
+        // Revoke server-side watch regardless of signalling delivery errors.
+        closeSession(viewer);
+        if (viewer.isOpen()) {
+            try {
+                webSocketMessageSender.send(viewer,
+                        new TextMessage("{\"type\":\"watch_revoked\","
+                                + "\"message\":\"Учебная сессия завершена\"}"));
+            } catch (IOException | RuntimeException ex) {
+                log.debug("Unable to notify revoked viewer: sessionId={}", viewer.getId(), ex);
+            }
+        }
+        return true;
     }
 
     private RemoteSession createRemoteSession(
@@ -453,3 +502,4 @@ public class ClientSessionService {
         ) / 10.0;
     }
 }
+

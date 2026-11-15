@@ -4,6 +4,7 @@ import com.remote.core.service.CurrentUserService;
 import com.remote.education.dto.CreateEducationSessionRequest;
 import com.remote.education.dto.EducationSessionResponse;
 import com.remote.education.service.EducationSessionService;
+import com.remote.education.service.TeacherScreenVisibilityService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +19,7 @@ import java.util.List;
 public class EducationSessionController {
 
     private final EducationSessionService educationSessionService;
+    private final TeacherScreenVisibilityService teacherScreenVisibilityService;
     private final CurrentUserService currentUserService;
 
     @GetMapping("/my-active/teacher")
@@ -38,16 +40,10 @@ public class EducationSessionController {
     public EducationSessionResponse createSession(@Valid @RequestBody CreateEducationSessionRequest request,
                                                   HttpServletRequest httpRequest) {
         String username = currentUserService.extractUsername(httpRequest);
-
         return educationSessionService.createSessionResponse(
-                username,
-                request.teacherPcId(),
-                request.title(),
-                request.teacherDisplayName(),
-                request.maxStudents(),
-                request.allowStudentControl(),
-                request.allowFileTransfer(),
-                request.allowStudentScreenShare()
+                username, request.teacherPcId(), request.title(), request.teacherDisplayName(),
+                request.maxStudents(), request.allowStudentControl(),
+                request.allowFileTransfer(), request.allowStudentScreenShare()
         );
     }
 
@@ -62,10 +58,27 @@ public class EducationSessionController {
         return educationSessionService.getByCodeResponse(sessionCode);
     }
 
+    @GetMapping("/{sessionCode}/teacher-screen")
+    public TeacherScreenVisibilityService.VisibilityResponse getTeacherScreen(
+            @PathVariable String sessionCode) {
+        return teacherScreenVisibilityService.getVisibility(sessionCode);
+    }
+
+    @PutMapping("/{sessionCode}/teacher-screen")
+    public TeacherScreenVisibilityService.VisibilityResponse setTeacherScreen(
+            @PathVariable String sessionCode,
+            @RequestBody TeacherScreenVisibilityService.VisibilityRequest request,
+            HttpServletRequest httpRequest) {
+        String username = currentUserService.extractUsername(httpRequest);
+        return teacherScreenVisibilityService.setVisibility(sessionCode, username, request.visible());
+    }
+
     @PostMapping("/{sessionCode}/finish")
     public EducationSessionResponse finishSession(@PathVariable String sessionCode,
                                                   HttpServletRequest request) {
         String username = currentUserService.extractUsername(request);
-        return educationSessionService.finishSessionResponse(username, sessionCode);
+        EducationSessionResponse response = educationSessionService.finishSessionResponse(username, sessionCode);
+        teacherScreenVisibilityService.clear(sessionCode);
+        return response;
     }
 }

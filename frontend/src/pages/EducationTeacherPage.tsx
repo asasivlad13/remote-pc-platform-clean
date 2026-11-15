@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import {
     approveEducationParticipant,
+    getTeacherScreenVisibility,
+    setTeacherScreenVisibility,
     finishEducationSession,
     getActiveEducationScreenShare,
     getEducationChatMessages,
@@ -79,6 +81,8 @@ export function EducationTeacherPage() {
     const [toasts, setToasts] = useState<TeacherToast[]>([]);
     const [activeScreenShare, setActiveScreenShare] = useState<ActiveScreenShareResponse | null>(null);
     const [showTeacherScreen, setShowTeacherScreen] = useState(false);
+    const [teacherScreenVisible, setTeacherScreenVisible] = useState(false);
+    const [teacherScreenSaving, setTeacherScreenSaving] = useState(false);
 
     const activeNotificationKeysRef = useRef<Set<string>>(new Set());
 
@@ -109,6 +113,39 @@ export function EducationTeacherPage() {
 
         return () => window.clearInterval(timer);
     }, [sessionCode]);
+
+    useEffect(() => {
+        if (!sessionCode) return;
+        let mounted = true;
+        const refreshVisibility = async () => {
+            try {
+                const result = await getTeacherScreenVisibility(sessionCode);
+                if (mounted) setTeacherScreenVisible(result.visible);
+            } catch {
+                if (mounted) setTeacherScreenVisible(false);
+            }
+        };
+        void refreshVisibility();
+        const timer = window.setInterval(() => void refreshVisibility(), 5000);
+        return () => {
+            mounted = false;
+            window.clearInterval(timer);
+        };
+    }, [sessionCode]);
+
+    async function toggleTeacherScreen() {
+        if (teacherScreenSaving) return;
+        setTeacherScreenSaving(true);
+        try {
+            const result = await setTeacherScreenVisibility(sessionCode, !teacherScreenVisible);
+            setTeacherScreenVisible(result.visible);
+            showNotice(result.visible ? "Экран открыт студентам" : "Экран скрыт от студентов");
+        } catch (e) {
+            showNotice(e instanceof Error ? e.message : "Не удалось изменить демонстрацию");
+        } finally {
+            setTeacherScreenSaving(false);
+        }
+    }
 
     async function loadData(showLoading = true) {
         if (!sessionCode) {
@@ -430,6 +467,16 @@ export function EducationTeacherPage() {
                                         Активна
                                     </span>
 
+                                    <button
+                                        type="button"
+                                        onClick={() => void toggleTeacherScreen()}
+                                        disabled={teacherScreenSaving}
+                                        className="inline-flex items-center gap-2 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-black text-blue-700 disabled:opacity-50"
+                                    >
+                                        <Monitor size={18} />
+                                        {teacherScreenVisible ? "Скрыть свой экран" : "Показать свой экран"}
+                                    </button>
+
                                     {studentScreenPc && (
                                         <button
                                             type="button"
@@ -485,6 +532,9 @@ export function EducationTeacherPage() {
                                 pc={streamPc}
                                 title={streamTitle}
                                 subtitle={streamSubtitle}
+                                controlProfile={studentScreenPc && !showTeacherScreen
+                                    ? "education_teacher_view_student"
+                                    : "personal"}
                             />
 
                             <ChatPanel

@@ -13,6 +13,7 @@ import {
 import {
     getEducationChatMessages,
     getEducationSession,
+    getTeacherScreenVisibility,
     getMyEducationParticipantStatus,
     leaveEducationSession,
     requestEducationControl,
@@ -56,6 +57,7 @@ export function EducationStudentPage() {
     const [selectedQuality, setSelectedQuality] = useState("1280x720");
     const [filesModalOpen, setFilesModalOpen] = useState(false);
     const [sessionEnded, setSessionEnded] = useState(false);
+    const [teacherScreenVisible, setTeacherScreenVisible] = useState(false);
 
     // Главное изменение: разрешение управления есть, но студент сам выбирает режим.
     const [controlModeEnabled, setControlModeEnabled] = useState(false);
@@ -82,6 +84,26 @@ export function EducationStudentPage() {
         }, 3000);
 
         return () => window.clearInterval(timer);
+    }, [sessionCode]);
+
+    useEffect(() => {
+        if (!sessionCode) return;
+        let mounted = true;
+        const refreshVisibility = async () => {
+            try {
+                const result = await getTeacherScreenVisibility(sessionCode);
+                if (mounted) setTeacherScreenVisible(result.visible);
+            } catch {
+                // При ошибке получения состояния оставляем экран визуально скрытым.
+                if (mounted) setTeacherScreenVisible(false);
+            }
+        };
+        void refreshVisibility();
+        const timer = window.setInterval(() => void refreshVisibility(), 3000);
+        return () => {
+            mounted = false;
+            window.clearInterval(timer);
+        };
     }, [sessionCode]);
 
     useEffect(() => {
@@ -389,7 +411,7 @@ export function EducationStudentPage() {
                         <LoadingBlock text="Загрузка учебной сессии..." />
                     ) : (
                         <div className="grid grid-cols-[minmax(0,1fr)_360px] gap-6 max-2xl:grid-cols-1">
-                            <div className="grid gap-5">
+                            <div className="relative grid gap-5">
                                 <EducationStreamPanel
                                     pc={teacherPc}
                                     title="Экран преподавателя"
@@ -403,10 +425,17 @@ export function EducationStudentPage() {
                                     showQualityControls
                                     qualityValue={selectedQuality}
                                     onQualityChange={changeQuality}
-                                    controlEnabled={activeControlEnabled}
+                                    controlEnabled={activeControlEnabled && teacherScreenVisible}
                                     controlPcId={teacherPc?.id || 0}
                                     controlLabel="Управление экраном преподавателя активно"
                                 />
+                                {!teacherScreenVisible && (
+                                    <div className="absolute inset-0 z-30 flex min-h-[250px] flex-col items-center justify-center gap-3 rounded-[30px] bg-black px-6 text-center text-white">
+                                        <Monitor size={44} className="text-slate-400" />
+                                        <p className="text-xl font-black">Преподаватель скрыл экран</p>
+                                        <p className="text-sm text-slate-400">Ожидаем начала демонстрации</p>
+                                    </div>
+                                )}
                             </div>
 
                             <aside className="grid content-start gap-5">

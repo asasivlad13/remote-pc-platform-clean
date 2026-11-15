@@ -160,6 +160,15 @@ export type RemoteWatchTarget = {
 
 type WatchStatus = "idle" | "pending" | "accepted" | "denied";
 
+export type WebRtcEnvelope = {
+    type: "webrtc_signal_opened" | "webrtc_signal" | "webrtc_signal_denied";
+    pcId?: number;
+    connectionId?: string;
+    signal?: Record<string, unknown>;
+    event?: string;
+    message?: string;
+};
+
 function getWatchKey(target: RemoteWatchTarget): string {
     return [target.pcId, inferProfile(target.profile),
         target.educationCode || inferEducationCode() || "", target.supportCode || ""].join("|");
@@ -167,6 +176,7 @@ function getWatchKey(target: RemoteWatchTarget): string {
 
 export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
     const socketRef = useRef<WebSocket | null>(null);
+    const signallingListenersRef = useRef(new Set<(message: WebRtcEnvelope) => void>());
     const reconnectTimerRef = useRef<number | null>(null);
     const disposedRef = useRef(false);
     const watchedKeyRef = useRef<string>("");
@@ -239,6 +249,18 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
                             pcId?: number;
                         };
 
+                        if (json.type === "webrtc_signal_opened" ||
+                            json.type === "webrtc_signal" ||
+                            json.type === "webrtc_signal_denied") {
+                            for (const listener of signallingListenersRef.current) {
+                                try {
+                                    listener(json as WebRtcEnvelope);
+                                } catch (error) {
+                                    console.error("WebRTC signalling listener failed", error);
+                                }
+                            }
+                        }
+
                         if (json.type === "watch_accepted") {
                             const target = watchTargetRef.current;
                             if (target && json.pcId === target.pcId && watchedKeyRef.current === getWatchKey(target)) {
@@ -246,10 +268,14 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
                                 setWatchStatus("accepted");
                                 console.info("REMOTE_WATCH_ACCEPTED", json.pcId);
                             }
-                        } else if (json.type === "watch_denied") {
+                        } else if (json.type === "watch_denied" || json.type === "watch_revoked") {
+                            // A revoked watch must immediately tear down the WebRTC effect.
                             acceptedKeyRef.current = "";
                             setWatchStatus("denied");
-                            console.warn("REMOTE_WATCH_DENIED", json.message || "Access denied");
+                            console.warn(
+                                json.type === "watch_revoked" ? "REMOTE_WATCH_REVOKED" : "REMOTE_WATCH_DENIED",
+                                json.message || "Access denied",
+                            );
                         }
 
                         if (json.type === "command_denied") {
@@ -335,6 +361,30 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
 
         socket.send(JSON.stringify(payload));
     }, []);
+
+    // The signalling channel must share the *same* authorized /ws/client session.
+    const subscribeSignalling = useCallback((listener: (message: WebRtcEnvelope) => void) => {
+        signallingListenersRef.current.add(listener);
+        return () => {
+            signallingListenersRef.current.delete(listener);
+        };
+    }, []);
+
+    const sendWebRtcMessage = useCallback((payload:
+                                               | { type: "webrtc_signal_open"; pcId: number }
+                                               | { type: "webrtc_signal_send"; connectionId: string; signal: Record<string, unknown> }
+                                               | { type: "webrtc_signal_close"; connectionId: string }) => {
+        const target = watchTargetRef.current;
+        if (!target ||
+            acceptedKeyRef.current !== getWatchKey(target) ||
+            socketRef.current?.readyState !== WebSocket.OPEN) {
+            throw new Error("Remote watch has not been authorized yet");
+        }
+        if (payload.type === "webrtc_signal_open" && payload.pcId !== target.pcId) {
+            throw new Error("Signalling requested for a different PC");
+        }
+        sendJson(payload);
+    }, [sendJson]);
 
     const ensureWatch = useCallback((target: RemoteWatchTarget) => {
         if (acceptedKeyRef.current === getWatchKey(target) && socketRef.current?.readyState === WebSocket.OPEN) {
@@ -533,30 +583,31 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
                 return;
             }
 
-            const profile = inferProfile(payload.profile);
-            const educationCode = payload.educationCode || inferEducationCode();
+            // Метрики не имеют права переключать текущий watch или запрашивать
+            // новый профиль доступа. Несколько useRemoteSocket могут слушать
+            // одно глобальное событие, поэтому учитываем только свой ПК.
+            const target = watchTargetRef.current;
+            if (!target || target.pcId !== payload.pcId) {
+                return;
+            }
 
-            ensureWatch({
-                pcId: payload.pcId,
-                pcName: payload.pcName,
-                profile,
-                educationCode,
-                supportCode: payload.supportCode,
-                mode: payload.mode || "Control",
-            });
+            if (socketRef.current?.readyState !== WebSocket.OPEN ||
+                acceptedKeyRef.current !== getWatchKey(target)) {
+                return;
+            }
 
             sendJson({
                 type: "metrics",
-                pcId: payload.pcId,
+                pcId: target.pcId,
                 fps: fps ?? 0,
                 latency: latency ?? 0,
-                mode: payload.mode || "Control",
-                profile,
-                educationCode,
-                supportCode: payload.supportCode,
+                mode: payload.mode || target.mode || "Control",
+                profile: inferProfile(target.profile),
+                educationCode: target.educationCode || inferEducationCode(),
+                supportCode: target.supportCode,
             });
         },
-        [ensureWatch, sendJson],
+        [sendJson],
     );
 
     useEffect(() => {
@@ -591,6 +642,8 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
         status,
         watchStatus,
         lastMessage,
+        subscribeSignalling,
+        sendWebRtcMessage,
         sendCommand,
         sendSettings,
         sendMouseMove,

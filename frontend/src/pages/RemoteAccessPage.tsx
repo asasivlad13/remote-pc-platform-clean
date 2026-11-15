@@ -100,6 +100,8 @@ export function RemoteAccessPage() {
         watchStatus,
         sendCommand,
         sendSettings,
+        sendWebRtcMessage,
+        subscribeSignalling,
     } = useRemoteSocket({
         pcId: numericPcId,
         pcName,
@@ -309,6 +311,9 @@ export function RemoteAccessPage() {
                         screenUploadProgress={screenUploadProgress}
                         displayMode={displayMode}
                         controlEnabled={controlEnabled}
+                        watchAccepted={watchStatus === "accepted"}
+                        sendWebRtcMessage={sendWebRtcMessage}
+                        subscribeSignalling={subscribeSignalling}
                         onRemoteCommand={sendRemoteCommand}
                         onCommandMessageChange={setCommandMessage}
                         onScreenUploadProgressChange={setScreenUploadProgress}
@@ -542,3 +547,4 @@ function InfoRow({ label, value }: { label: string; value: ReactNode }) {
         </div>
     );
 }
+

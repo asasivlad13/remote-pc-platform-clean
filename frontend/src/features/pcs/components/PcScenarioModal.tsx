@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import type { PcResponseDto } from "../pcTypes";
+import type { ReactNode } from "react";
 
 type PcScenarioModalProps = {
     pc: PcResponseDto | null;
@@ -25,6 +26,7 @@ export function PcScenarioModal({
         return null;
     }
 
+    const selectedPc = pc;
     const pcStatus = String(pc.status || "OFFLINE").toUpperCase();
     const isPcOnline = pcStatus === "ONLINE";
 
@@ -35,7 +37,7 @@ export function PcScenarioModal({
         }
 
         navigate(
-            `/remote/${pc.id}?pcName=${encodeURIComponent(pc.name || "PC")}&profile=personal`,
+            `/remote/${selectedPc.id}?pcName=${encodeURIComponent(selectedPc.name || "PC")}&profile=personal`,
         );
     }
 
@@ -46,7 +48,7 @@ export function PcScenarioModal({
         }
 
         navigate(
-            `/education-create?pcId=${encodeURIComponent(String(pc.id))}&pcName=${encodeURIComponent(pc.name || "PC")}`,
+            `/education-create?pcId=${encodeURIComponent(String(selectedPc.id))}&pcName=${encodeURIComponent(selectedPc.name || "PC")}`,
         );
     }
 
@@ -146,7 +148,7 @@ function ScenarioCard({
                           disabled,
                           onClick,
                       }: {
-    icon: React.ReactNode;
+    icon: ReactNode;
     title: string;
     text: string;
     badge: string;

@@ -209,28 +209,6 @@ public class AgentPcRegistrationService {
             );
         }
 
-        if (!Objects.equals(
-                pc.getName(),
-                registrationData.pcName()
-        )) {
-            pc.setName(
-                    registrationData.pcName()
-            );
-
-            log.info(
-                    "PC name updated: installationId={}, pcName={}",
-                    registrationData.installationId(),
-                    registrationData.pcName()
-            );
-        }
-
-        /*
-         * Отсутствующий MAC не стирает последнее
-         * известное значение у существующего Pc.
-         *
-         * Если агент смог определить новый MAC,
-         * характеристика устройства обновляется.
-         */
         if (registrationData.mac() != null
                 && !Objects.equals(
                 pc.getMacAddress(),

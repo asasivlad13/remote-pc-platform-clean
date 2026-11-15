@@ -508,3 +508,24 @@ function extractFilename(contentDisposition: string): string | null {
 
     return null;
 }
+
+export type TeacherScreenVisibility = { visible: boolean };
+
+export async function getTeacherScreenVisibility(sessionCode: string): Promise<TeacherScreenVisibility> {
+    const response = await fetch(
+        `${getApiBaseUrl()}/api/education/sessions/${encodeURIComponent(sessionCode)}/teacher-screen`,
+        { headers: getAuthHeaders() },
+    );
+    return readJsonOrThrow<TeacherScreenVisibility>(response, "Не удалось получить состояние демонстрации");
+}
+
+export async function setTeacherScreenVisibility(
+    sessionCode: string,
+    visible: boolean,
+): Promise<TeacherScreenVisibility> {
+    const response = await fetch(
+        `${getApiBaseUrl()}/api/education/sessions/${encodeURIComponent(sessionCode)}/teacher-screen`,
+        { method: "PUT", headers: getAuthHeaders(), body: JSON.stringify({ visible }) },
+    );
+    return readJsonOrThrow<TeacherScreenVisibility>(response, "Не удалось изменить состояние демонстрации");
+}

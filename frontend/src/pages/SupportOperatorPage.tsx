@@ -10,7 +10,6 @@ import {
     Headphones,
     Loader2,
     LogOut,
-    Monitor,
     RefreshCw,
     Send,
     Upload,

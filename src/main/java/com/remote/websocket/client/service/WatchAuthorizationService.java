@@ -1,4 +1,3 @@
-
 package com.remote.websocket.client.service;
 
 import com.remote.auth.security.JwtUtil;
@@ -51,159 +50,113 @@ public class WatchAuthorizationService {
     }
 
     @Transactional(readOnly = true)
-    public Optional<AuthorizedWatch> authorize(
-            JsonNode json,
-            String profile
-    ) {
+    public Optional<AuthorizedWatch> authorize(JsonNode json, String profile) {
         if (json == null || profile == null) {
             return Optional.empty();
         }
-
         JsonNode pcNode = json.get("pcId");
-
-        if (pcNode == null || !pcNode.isIntegralNumber()) {
+        if (pcNode == null || !pcNode.isIntegralNumber() || !pcNode.canConvertToLong()) {
             return Optional.empty();
         }
-
         long pcId = pcNode.asLong();
-
         if (pcId <= 0) {
             return Optional.empty();
         }
-
         String token = text(json, "token");
-
         if (token == null) {
             return Optional.empty();
         }
-
-        // Удалённый просмотр разрешается только по
-        // JWT, привязанному к серверной AuthSession.
         try {
             if (!jwtUtil.validateToken(token)
-                    || !JwtUtil.SESSION_ACCESS_TOKEN_TYPE.equals(
-                    jwtUtil.extractTokenType(token))) {
+                    || !JwtUtil.SESSION_ACCESS_TOKEN_TYPE.equals(jwtUtil.extractTokenType(token))) {
                 return Optional.empty();
             }
         } catch (IllegalArgumentException e) {
             return Optional.empty();
         }
 
-        Optional<String> email =
-                authSecurity.validateAndExtractEmail(token);
-
+        Optional<String> email = authSecurity.validateAndExtractEmail(token);
         if (email.isEmpty()) {
             return Optional.empty();
         }
-
-        Optional<User> userOptional =
-                userRepository.findByEmail(email.get());
-
+        Optional<User> userOptional = userRepository.findByEmail(email.get());
         if (userOptional.isEmpty()) {
             return Optional.empty();
         }
-
         User user = userOptional.get();
-
-        if (!user.isEnabled()
-                || !user.isAccountNonLocked()
-                || !user.isAccountNonExpired()
-                || !user.isCredentialsNonExpired()) {
+        if (!user.isEnabled() || !user.isAccountNonLocked()
+                || !user.isAccountNonExpired() || !user.isCredentialsNonExpired()) {
             return Optional.empty();
         }
-
         Optional<Pc> pcOptional = pcRepository.findById(pcId);
-
         if (pcOptional.isEmpty()) {
             return Optional.empty();
         }
-
         Pc pc = pcOptional.get();
 
-        boolean allowed = switch (profile) {
-            case "personal" -> canViewPersonal(user, pc);
-
-            case "education_student" ->
-                    canViewEducationStudent(
-                            user,
-                            pc,
-                            text(json, "educationCode")
-                    );
-
-            case "support_operator_view_client" ->
-                    canViewSupport(
-                            user,
-                            pc,
-                            text(json, "supportCode")
-                    );
-
-            default -> false;
-        };
-
-        if (!allowed) {
-            return Optional.empty();
+        // The ID comes exclusively from the validated database entity, not client JSON.
+        Long educationSessionId = null;
+        switch (profile) {
+            case "personal" -> {
+                if (!canViewPersonal(user, pc)) {
+                    return Optional.empty();
+                }
+            }
+            case "education_student" -> {
+                Optional<Long> authorizedSessionId = authorizeEducationStudent(
+                        user, pc, text(json, "educationCode"));
+                if (authorizedSessionId.isEmpty()) {
+                    return Optional.empty();
+                }
+                educationSessionId = authorizedSessionId.get();
+            }
+            case "support_operator_view_client" -> {
+                if (!canViewSupport(user, pc, text(json, "supportCode"))) {
+                    return Optional.empty();
+                }
+            }
+            default -> {
+                return Optional.empty();
+            }
         }
 
-        return Optional.of(
-                new AuthorizedWatch(user, pc, profile)
-        );
+        return Optional.of(new AuthorizedWatch(user, pc, profile, educationSessionId));
     }
 
     private boolean canViewPersonal(User user, Pc pc) {
-        return pc.getUser() != null
-                && pc.getUser().getId().equals(user.getId());
+        return pc.getUser() != null && pc.getUser().getId().equals(user.getId());
     }
 
-    private boolean canViewEducationStudent(
-            User student,
-            Pc pc,
-            String educationCode
-    ) {
+    private Optional<Long> authorizeEducationStudent(User student, Pc pc, String educationCode) {
         if (educationCode == null) {
-            return false;
+            return Optional.empty();
         }
-
-        Optional<EducationSession> optionalSession =
-                educationSessions.findBySessionCode(educationCode);
-
+        Optional<EducationSession> optionalSession = educationSessions.findBySessionCode(educationCode);
         if (optionalSession.isEmpty()) {
-            return false;
+            return Optional.empty();
         }
-
         EducationSession session = optionalSession.get();
-
         if (session.getStatus() != EducationSessionStatus.ACTIVE
                 || session.getTeacherPc() == null
                 || !session.getTeacherPc().getId().equals(pc.getId())) {
-            return false;
+            return Optional.empty();
         }
-
-        return participants
-                .findByEducationSessionAndStudent(session, student)
-                .map(participant ->
-                        participant.getStatus()
-                                == EducationParticipantStatus.APPROVED)
+        boolean approved = participants.findByEducationSessionAndStudent(session, student)
+                .map(participant -> participant.getStatus() == EducationParticipantStatus.APPROVED)
                 .orElse(false);
+        return approved && session.getId() != null
+                ? Optional.of(session.getId()) : Optional.empty();
     }
 
-    private boolean canViewSupport(
-            User operator,
-            Pc pc,
-            String supportCode
-    ) {
+    private boolean canViewSupport(User operator, Pc pc, String supportCode) {
         if (supportCode == null) {
             return false;
         }
-
-        Optional<SupportSession> optionalSession =
-                supportSessions.findBySessionCode(supportCode);
-
+        Optional<SupportSession> optionalSession = supportSessions.findBySessionCode(supportCode);
         if (optionalSession.isEmpty()) {
             return false;
         }
-
         SupportSession session = optionalSession.get();
-
         return session.getStatus() == SupportSessionStatus.ACTIVE
                 && session.getOperator() != null
                 && session.getOperator().getId().equals(operator.getId())
@@ -214,21 +167,13 @@ public class WatchAuthorizationService {
 
     private String text(JsonNode json, String field) {
         JsonNode value = json.get(field);
-
-        if (value == null
-                || !value.isTextual()) {
+        if (value == null || !value.isTextual()) {
             return null;
         }
-
         String result = value.asString().trim();
-
         return result.isEmpty() ? null : result;
     }
 
-    public record AuthorizedWatch(
-            User user,
-            Pc pc,
-            String profile
-    ) {
+    public record AuthorizedWatch(User user, Pc pc, String profile, Long educationSessionId) {
     }
 }

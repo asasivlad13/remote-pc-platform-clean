@@ -78,6 +78,8 @@ export function EducationStreamPanel({
         sendMouseWheel,
         sendKeyDown,
         sendKeyUp,
+        sendWebRtcMessage,
+        subscribeSignalling,
     } = useRemoteSocket(stablePc?.id ? {
         pcId: stablePc.id,
         pcName: stablePc.name || title,
@@ -96,6 +98,9 @@ export function EducationStreamPanel({
         pc: stablePc,
         pcId: stablePc?.id || 0,
         pcName: stablePc?.name || title,
+        watchAccepted: watchStatus === "accepted",
+        sendWebRtcMessage,
+        subscribeSignalling,
     });
 
     const targetPcId = controlPcId || stablePc?.id || 0;

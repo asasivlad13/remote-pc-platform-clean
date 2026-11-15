@@ -9,6 +9,7 @@ import com.remote.websocket.client.service.ClientSessionService;
 import com.remote.websocket.client.service.CommandAuthorizationService;
 import com.remote.websocket.client.service.CommandDispatchService;
 import com.remote.websocket.client.service.RemoteFileWebSocketService;
+import com.remote.websocket.client.service.WebRtcSignallingService;
 import com.remote.websocket.common.WebSocketMessageSender;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -33,6 +34,7 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
     private final ClientBroadcastService clientBroadcastService;
     private final CommandDispatchService commandDispatchService;
     private final WebSocketMessageSender webSocketMessageSender;
+    private final WebRtcSignallingService webRtcSignallingService;
     private final ObjectMapper objectMapper;
 
     public WebSocketClientHandler(
@@ -43,6 +45,7 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
             ClientBroadcastService clientBroadcastService,
             CommandDispatchService commandDispatchService,
             WebSocketMessageSender webSocketMessageSender,
+            WebRtcSignallingService webRtcSignallingService,
             ObjectMapper objectMapper
     ) {
         this.sessionPermissionService = sessionPermissionService;
@@ -52,6 +55,7 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
         this.clientBroadcastService = clientBroadcastService;
         this.commandDispatchService = commandDispatchService;
         this.webSocketMessageSender = webSocketMessageSender;
+        this.webRtcSignallingService = webRtcSignallingService;
         this.objectMapper = objectMapper;
     }
 
@@ -101,6 +105,8 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
         }
 
         if ("watch".equals(type)) {
+            // A second watch replaces the previous authorization.
+            webRtcSignallingService.closeForViewer(session);
             String profile =
                     json.has("profile")
                             ? json.get("profile").asString(PROFILE_PERSONAL)
@@ -126,8 +132,47 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
         }
 
         if ("stop".equals(type)) {
+            webRtcSignallingService.closeForViewer(session);
             clientSessionService.closeSession(session);
             remoteFileWebSocketService.removeOwnerSession(session);
+            return;
+        }
+
+        if ("webrtc_signal_open".equals(type)) {
+            Long pcId = parsePcId(json);
+            if (!isAuthorizedPc(session, pcId)) {
+                sendDenied(session, "webrtc_signal_denied", "No authorized watch for this PC");
+                return;
+            }
+            String connectionId = webRtcSignallingService.open(session, pcId);
+            if (connectionId == null) {
+                sendDenied(session, "webrtc_signal_denied", "Agent is unavailable");
+                return;
+            }
+            ObjectNode response = objectMapper.createObjectNode();
+            response.put("type", "webrtc_signal_opened");
+            response.put("pcId", pcId);
+            response.put("connectionId", connectionId);
+            webSocketMessageSender.send(session, new TextMessage(response.toString()));
+            return;
+        }
+
+        if ("webrtc_signal_send".equals(type)) {
+            JsonNode id = json.get("connectionId");
+            JsonNode signal = json.get("signal");
+            if (id == null || !id.isTextual() || id.asString().isBlank()
+                    || signal == null || !signal.isObject()
+                    || !webRtcSignallingService.fromViewer(session, id.asString(), signal)) {
+                sendDenied(session, "webrtc_signal_denied", "Invalid or unauthorized signalling session");
+            }
+            return;
+        }
+
+        if ("webrtc_signal_close".equals(type)) {
+            JsonNode id = json.get("connectionId");
+            if (id != null && id.isTextual() && !id.asString().isBlank()) {
+                webRtcSignallingService.closeForViewer(session, id.asString());
+            }
             return;
         }
 
@@ -322,6 +367,7 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
             WebSocketSession session,
             CloseStatus status
     ) {
+        webRtcSignallingService.closeForViewer(session);
         clientSessionService.closeSession(session);
         remoteFileWebSocketService.removeOwnerSession(session);
 
@@ -369,3 +415,4 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
         return sessionPermissionService.normalizeProfile(profile);
     }
 }
+

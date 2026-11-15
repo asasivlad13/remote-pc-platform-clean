@@ -10,13 +10,7 @@ import org.springframework.web.socket.WebSocketSession;
 import java.io.IOException;
 import java.util.Set;
 
-/**
- * Coordinates authorized viewer membership with the agent video lifecycle.
- * All registry transitions and video commands go through one lock.
- *
- * Call only after watch authorization succeeds. Do not call the registry's
- * add/remove compatibility methods from other viewer-lifecycle paths.
- */
+
 @Slf4j
 @Service
 public class VideoStreamControlService {

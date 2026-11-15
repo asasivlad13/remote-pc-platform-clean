@@ -22,27 +22,11 @@ public interface PcRepository
             User user
     );
 
-    /*
-     * User загружается вместе с Pc, потому что
-     * device-auth и обычное чтение installationId
-     * должны знать владельца установки.
-     */
     @EntityGraph(attributePaths = "user")
     Optional<Pc> findByInstallationId(
             UUID installationId
     );
 
-    /*
-     * Атомарно создаёт первоначальную запись Pc.
-     *
-     * PostgreSQL UNIQUE(installation_id) является
-     * арбитром при нескольких одновременных
-     * legacy bootstrap-запросах.
-     *
-     * Если другая транзакция уже создала тот же
-     * installationId, INSERT не падает с unique
-     * violation, а возвращает 0 изменённых строк.
-     */
     @Modifying
     @Query(
             value = """

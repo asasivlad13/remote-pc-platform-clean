@@ -5,6 +5,7 @@ import { Monitor, Upload, Wifi } from "lucide-react";
 import type { PcDetailsResponse } from "../../pcs/pcTypes";
 import { uploadFileToPc } from "../remoteApi";
 import { useGStreamerWebRtc } from "../useGStreamerWebRtc";
+import type { WebRtcEnvelope } from "../useRemoteSocket";
 
 export type RemoteScreenDisplayMode = "fit" | "fill" | "original";
 
@@ -34,6 +35,12 @@ type RemoteScreenPanelProps = {
     screenUploadProgress: number | null;
     displayMode: RemoteScreenDisplayMode;
     controlEnabled: boolean;
+    watchAccepted?: boolean;
+    sendWebRtcMessage?: (payload:
+                             | { type: "webrtc_signal_open"; pcId: number }
+                             | { type: "webrtc_signal_send"; connectionId: string; signal: Record<string, unknown> }
+                             | { type: "webrtc_signal_close"; connectionId: string }) => void;
+    subscribeSignalling?: (listener: (message: WebRtcEnvelope) => void) => () => void;
     onRemoteCommand: (action: string, data?: RemoteCommandPayload) => void;
     onCommandMessageChange: (message: string) => void;
     onScreenUploadProgressChange: (progress: number | null) => void;
@@ -94,6 +101,9 @@ export function RemoteScreenPanel({
                                       screenUploadProgress,
                                       displayMode,
                                       controlEnabled,
+                                      watchAccepted,
+                                      sendWebRtcMessage,
+                                      subscribeSignalling,
                                       onRemoteCommand,
                                       onCommandMessageChange,
                                       onScreenUploadProgressChange,
@@ -143,6 +153,9 @@ export function RemoteScreenPanel({
         pc,
         pcId,
         pcName,
+        watchAccepted,
+        sendWebRtcMessage,
+        subscribeSignalling,
     });
 
     const mobileControlActive = controlEnabled && isMobileDevice;
@@ -1397,10 +1410,18 @@ function isUiTarget(target: EventTarget | null): boolean {
     );
 }
 
-function clampNumber(value: number, min: number, max: number, fallback?: number): number {
-    if (!Number.isFinite(value)) {
+function clampNumber(value: unknown, min: number, max: number, fallback?: number): number {
+    const numericValue =
+        typeof value === "number"
+            ? value
+            : typeof value === "string" && value.trim() !== ""
+                ? Number(value)
+                : NaN;
+
+    if (!Number.isFinite(numericValue)) {
         return fallback ?? min;
     }
 
-    return Math.max(min, Math.min(max, value));
+    return Math.max(min, Math.min(max, numericValue));
 }
+

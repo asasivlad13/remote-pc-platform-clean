@@ -16,10 +16,6 @@ public class DeviceCredentialController {
     private final DeviceCredentialManagementService managementService;
     private final CurrentUserService currentUserService;
 
-    /*
-     * Первоначальная выдача credential для уже
-     * привязанного к пользователю ПК.
-     */
     @PostMapping("/{pcId}")
     public DeviceCredentialResponse issueCredential(
             @PathVariable Long pcId,

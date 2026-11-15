@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { PcDetailsResponse } from "../pcs/pcTypes";
+import type { WebRtcEnvelope } from "./useRemoteSocket";
 
 type VideoStatus =
     | "idle"
@@ -20,6 +21,12 @@ type UseGStreamerWebRtcParams = {
     pc: PcDetailsResponse | null;
     pcId: number;
     pcName: string;
+    watchAccepted?: boolean;
+    sendWebRtcMessage?: (payload:
+                             | { type: "webrtc_signal_open"; pcId: number }
+                             | { type: "webrtc_signal_send"; connectionId: string; signal: Record<string, unknown> }
+                             | { type: "webrtc_signal_close"; connectionId: string }) => void;
+    subscribeSignalling?: (listener: (message: WebRtcEnvelope) => void) => () => void;
 };
 
 type UseGStreamerWebRtcResult = {
@@ -62,6 +69,9 @@ export function useGStreamerWebRtc({
                                        pc,
                                        pcId,
                                        pcName,
+                                       watchAccepted,
+                                       sendWebRtcMessage,
+                                       subscribeSignalling,
                                    }: UseGStreamerWebRtcParams): UseGStreamerWebRtcResult {
     const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -85,6 +95,10 @@ export function useGStreamerWebRtc({
 
         let peerConnection: RTCPeerConnection | null = null;
         let signalSocket: WebSocket | null = null;
+        const useBackendSignalling = Boolean(sendWebRtcMessage && subscribeSignalling);
+        let bridgeId: string | null = null;
+        let unsubscribeBridge: (() => void) | null = null;
+
 
         let listRetryTimer: number | null = null;
         let sessionRetryTimer: number | null = null;
@@ -97,7 +111,7 @@ export function useGStreamerWebRtc({
         let lastTotalFrames = 0;
 
         const streamName = pc.streamName;
-        const nextSignallingUrl = buildSignallingUrl(pc.webrtcUrl);
+        const nextSignallingUrl = useBackendSignalling ? "backend:/ws/client" : buildSignallingUrl(pc.webrtcUrl);
 
         setSignallingUrl(nextSignallingUrl);
         setVideoError("");
@@ -106,11 +120,22 @@ export function useGStreamerWebRtc({
         setLatencyMs(null);
 
         function safeSend(payload: unknown) {
-            if (!signalSocket || signalSocket.readyState !== WebSocket.OPEN) {
+            if (useBackendSignalling) {
+                if (!bridgeId || !sendWebRtcMessage || !payload || typeof payload !== "object") return;
+                try {
+                    sendWebRtcMessage({
+                        type: "webrtc_signal_send",
+                        connectionId: bridgeId,
+                        signal: payload as Record<string, unknown>,
+                    });
+                } catch (error) {
+                    console.warn("Backend signalling send failed", error);
+                }
                 return;
             }
-
-            signalSocket.send(JSON.stringify(payload));
+            if (signalSocket?.readyState === WebSocket.OPEN) {
+                signalSocket.send(JSON.stringify(payload));
+            }
         }
 
         function stopProducerDiscoveryLoop() {
@@ -142,7 +167,7 @@ export function useGStreamerWebRtc({
             stopProducerDiscoveryLoop();
 
             listRetryTimer = window.setInterval(() => {
-                if (!signalSocket || signalSocket.readyState !== WebSocket.OPEN) {
+                if (useBackendSignalling ? !bridgeId : signalSocket?.readyState !== WebSocket.OPEN) {
                     return;
                 }
 
@@ -158,7 +183,7 @@ export function useGStreamerWebRtc({
             stopSessionRetryLoop();
 
             sessionRetryTimer = window.setInterval(() => {
-                if (!signalSocket || signalSocket.readyState !== WebSocket.OPEN) {
+                if (useBackendSignalling ? !bridgeId : signalSocket?.readyState !== WebSocket.OPEN) {
                     return;
                 }
 
@@ -238,7 +263,7 @@ export function useGStreamerWebRtc({
                             nextLatencyMs = Math.round(candidatePair.currentRoundTripTime * 1000);
                         }
 
-                        const remoteInbound = report as RTCRemoteInboundRtpStreamStats;
+                        const remoteInbound = report as RTCStats & { roundTripTime?: number };
 
                         if (
                             report.type === "remote-inbound-rtp" &&
@@ -268,6 +293,12 @@ export function useGStreamerWebRtc({
         }
 
         function cleanupCurrentConnection() {
+            if (bridgeId && sendWebRtcMessage) {
+                try { sendWebRtcMessage({ type: "webrtc_signal_close", connectionId: bridgeId }); } catch { /* socket already closed */ }
+            }
+            bridgeId = null;
+            unsubscribeBridge?.();
+            unsubscribeBridge = null;
             stopProducerDiscoveryLoop();
             stopSessionRetryLoop();
             stopFpsCounter();
@@ -483,6 +514,13 @@ export function useGStreamerWebRtc({
             setVideoStatus("connecting");
             setVideoError("");
 
+            // Wait for an authorized watch before allocating a WebRTC peer.
+            // Revocation changes watchAccepted and the effect cleanup closes the old peer.
+            if (useBackendSignalling && (!watchAccepted || !sendWebRtcMessage || !subscribeSignalling)) {
+                setVideoStatus("closed");
+                return;
+            }
+
             peerConnection = new RTCPeerConnection({
                 iceServers: [
                     {
@@ -522,7 +560,7 @@ export function useGStreamerWebRtc({
             };
 
             peerConnection.onicecandidate = (event) => {
-                if (!signalSocket || signalSocket.readyState !== WebSocket.OPEN) {
+                if (useBackendSignalling ? !bridgeId : signalSocket?.readyState !== WebSocket.OPEN) {
                     return;
                 }
 
@@ -561,6 +599,34 @@ export function useGStreamerWebRtc({
                     scheduleReconnect("Трансляция переподключается...");
                 }
             };
+
+            if (useBackendSignalling) {
+                unsubscribeBridge = subscribeSignalling!((envelope) => {
+                    if (disposed) return;
+                    if (envelope.type === "webrtc_signal_opened" && envelope.pcId === pcId && envelope.connectionId) {
+                        if (bridgeId) return;
+                        bridgeId = envelope.connectionId;
+                        setVideoStatus("signalling_connected");
+                    } else if (envelope.type === "webrtc_signal" && envelope.connectionId === bridgeId) {
+                        if (envelope.signal) {
+                            void handleSignalMessage(envelope.signal as SignalMessage).catch((error) => {
+                                console.error("GStreamer signalling failed", error);
+                                scheduleReconnect("Ошибка обработки WebRTC signalling");
+                            });
+                        } else if (envelope.event === "closed" || envelope.event === "error") {
+                            scheduleReconnect("Локальный signalling отключён");
+                        }
+                    } else if (envelope.type === "webrtc_signal_denied") {
+                        scheduleReconnect(envelope.message || "Доступ к signalling отклонён");
+                    }
+                });
+                try {
+                    sendWebRtcMessage?.({ type: "webrtc_signal_open", pcId });
+                } catch {
+                    scheduleReconnect("Ожидание авторизации просмотра...");
+                }
+                return;
+            }
 
             signalSocket = new WebSocket(nextSignallingUrl);
 
@@ -601,7 +667,7 @@ export function useGStreamerWebRtc({
 
             cleanupCurrentConnection();
         };
-    }, [pc, pcId, pcName]);
+    }, [pc, pcId, pcName, watchAccepted, sendWebRtcMessage, subscribeSignalling]);
 
     return {
         videoRef,

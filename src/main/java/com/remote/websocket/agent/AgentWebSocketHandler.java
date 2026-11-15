@@ -5,6 +5,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.remote.websocket.agent.service.AgentSessionRegistry;
 import com.remote.websocket.agent.service.AgentSessionService;
 import com.remote.websocket.client.WebSocketClientHandler;
+import com.remote.websocket.client.service.WebRtcSignallingService;
 import com.remote.websocket.common.WebSocketMessageSender;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -28,6 +29,7 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
     private final AgentSessionRegistry agentSessionRegistry;
     private final AgentSessionService agentSessionService;
     private final WebSocketMessageSender webSocketMessageSender;
+    private final WebRtcSignallingService webRtcSignallingService;
     private final ObjectMapper objectMapper;
 
     public AgentWebSocketHandler(
@@ -35,12 +37,14 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
             AgentSessionRegistry agentSessionRegistry,
             AgentSessionService agentSessionService,
             WebSocketMessageSender webSocketMessageSender,
+            WebRtcSignallingService webRtcSignallingService,
             ObjectMapper objectMapper
     ) {
         this.webSocketClientHandler = webSocketClientHandler;
         this.agentSessionRegistry = agentSessionRegistry;
         this.agentSessionService = agentSessionService;
         this.webSocketMessageSender = webSocketMessageSender;
+        this.webRtcSignallingService = webRtcSignallingService;
         this.objectMapper = objectMapper;
     }
 
@@ -97,6 +101,13 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
 
         String type =
                 json.get("type").asString();
+
+        if ("webrtc_signal".equals(type)) {
+            if (!webRtcSignallingService.fromAgent(session, json)) {
+                log.debug("WebRTC signalling rejected: sessionId={}", session.getId());
+            }
+            return;
+        }
 
         if (MESSAGE_FILE_PROGRESS.equals(type)) {
             Long pcId =
@@ -327,6 +338,8 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
             WebSocketSession session,
             CloseStatus status
     ) {
+        // Remove signalling bridges before unregistering the agent session.
+        webRtcSignallingService.closeForAgent(session);
         agentSessionService
                 .closeSession(session);
 
