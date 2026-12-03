@@ -1,6 +1,7 @@
 package com.remote.websocket.agent.service;
 
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.remote.core.model.User;
 import com.remote.pc.model.Pc;
 import com.remote.pc.model.PcConnectionStatus;
@@ -35,6 +36,7 @@ public class AgentSessionService {
     private static final int MAX_AGENT_VERSION_LENGTH =
             50;
 
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final AgentAuthenticationService agentAuthenticationService;
     private final AgentPcRegistrationService agentPcRegistrationService;
     private final PcRepository pcRepository;
@@ -362,9 +364,11 @@ public class AgentSessionService {
         webSocketMessageSender.send(
                 session,
                 new TextMessage(
-                        "{\"status\":\"registered\",\"pcId\":"
-                                + pcId
-                                + "}"
+                        objectMapper.createObjectNode()
+                                .put("status", "registered")
+                                .put("pcId", pcId)
+                                .put("pcName", registrationResult.pcName())
+                                .toString()
                 )
         );
 

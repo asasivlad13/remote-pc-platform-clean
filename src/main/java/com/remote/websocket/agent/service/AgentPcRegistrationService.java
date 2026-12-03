@@ -302,7 +302,8 @@ public class AgentPcRegistrationService {
                         );
 
         return RegistrationResult.accepted(
-                savedPc.getId()
+                savedPc.getId(),
+                savedPc.getName()
         );
     }
 
@@ -326,11 +327,13 @@ public class AgentPcRegistrationService {
 
     public record RegistrationResult(
             Long pcId,
+            String pcName,
             String rejectionMessage
     ) {
 
         public static RegistrationResult accepted(
-                Long pcId
+                Long pcId,
+                String pcName
         ) {
             if (pcId == null) {
                 throw new IllegalArgumentException(
@@ -340,6 +343,7 @@ public class AgentPcRegistrationService {
 
             return new RegistrationResult(
                     pcId,
+                    pcName,
                     null
             );
         }
@@ -356,6 +360,7 @@ public class AgentPcRegistrationService {
             }
 
             return new RegistrationResult(
+                    null,
                     null,
                     message
             );
