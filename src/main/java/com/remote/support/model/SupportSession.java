@@ -61,6 +61,13 @@ public class SupportSession {
     @Column(nullable = false, length = 30)
     private SupportSessionStatus status = SupportSessionStatus.WAITING_CLIENT;
 
+    @Version
+    @Column(name = "permission_version", nullable = false, columnDefinition = "bigint default 0")
+    private long permissionVersion;
+
+    @Column(name = "screen_sharing", nullable = false, columnDefinition = "boolean default false")
+    private boolean screenSharing = false;
+
     @Column(name = "control_requested", nullable = false)
     private boolean controlRequested = false;
 
@@ -86,6 +93,7 @@ public class SupportSession {
     public void finish() {
         this.status = SupportSessionStatus.FINISHED;
         this.finishedAt = Instant.now();
+        this.screenSharing = false;
         this.controlRequested = false;
         this.controlAllowed = false;
         this.controlRequestedAt = null;
@@ -95,6 +103,7 @@ public class SupportSession {
     public void cancel() {
         this.status = SupportSessionStatus.CANCELLED;
         this.finishedAt = Instant.now();
+        this.screenSharing = false;
         this.controlRequested = false;
         this.controlAllowed = false;
         this.controlRequestedAt = null;

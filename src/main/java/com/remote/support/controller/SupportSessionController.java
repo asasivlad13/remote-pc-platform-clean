@@ -44,6 +44,20 @@ public class SupportSessionController {
         return supportSessionService.finish(username, sessionCode);
     }
 
+    @PostMapping("/{sessionCode}/screen/show")
+    public SupportSessionResponse showScreen(@PathVariable String sessionCode,
+                                             HttpServletRequest httpRequest) {
+        String username = currentUserService.extractUsername(httpRequest);
+        return supportSessionService.setScreenSharing(username, sessionCode, true);
+    }
+
+    @PostMapping("/{sessionCode}/screen/hide")
+    public SupportSessionResponse hideScreen(@PathVariable String sessionCode,
+                                             HttpServletRequest httpRequest) {
+        String username = currentUserService.extractUsername(httpRequest);
+        return supportSessionService.setScreenSharing(username, sessionCode, false);
+    }
+
     @PostMapping("/{sessionCode}/control/request")
     public SupportSessionResponse requestControl(@PathVariable String sessionCode,
                                                  HttpServletRequest httpRequest) {

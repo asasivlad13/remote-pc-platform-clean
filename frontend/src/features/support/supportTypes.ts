@@ -31,6 +31,7 @@ export type SupportSessionResponse = {
     screenWidth?: number;
     screenHeight?: number;
 
+    screenSharing?: boolean;
     controlRequested?: boolean;
     controlAllowed?: boolean;
 

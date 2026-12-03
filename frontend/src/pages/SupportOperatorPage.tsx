@@ -11,6 +11,7 @@ import {
     Loader2,
     LogOut,
     RefreshCw,
+    ShieldOff,
     Send,
     Upload,
     X,
@@ -56,8 +57,9 @@ export function SupportOperatorPage() {
 
     const clientPc = useMemo(() => buildSupportClientPc(session), [session]);
     const clientConnected = session?.status === "ACTIVE" && Boolean(session.clientId && session.clientPcId);
-    const controlAllowed = session?.controlAllowed === true;
-    const controlRequested = session?.controlRequested === true && !controlAllowed;
+    const screenSharing = clientConnected && session?.screenSharing === true;
+    const controlAllowed = screenSharing && session?.controlAllowed === true;
+    const controlRequested = screenSharing && session?.controlRequested === true && !controlAllowed;
     const activeControl = controlAllowed && controlModeEnabled;
 
     useEffect(() => {
@@ -153,6 +155,11 @@ export function SupportOperatorPage() {
     async function handleRequestControl() {
         if (!session || session.status !== "ACTIVE") {
             showNotice("Клиент ещё не подключился");
+            return;
+        }
+
+        if (!screenSharing) {
+            showNotice("Дождитесь, пока клиент покажет экран");
             return;
         }
 
@@ -352,7 +359,9 @@ export function SupportOperatorPage() {
                                         </h2>
                                         <p className="mt-1 text-sm font-semibold text-slate-500">
                                             {clientConnected
-                                                ? "Можно смотреть экран клиента. Управление доступно только после разрешения клиента."
+                                                ? screenSharing
+                                                    ? "Клиент разрешил демонстрацию экрана."
+                                                    : "Ожидаем разрешения клиента на демонстрацию экрана."
                                                 : "Передайте клиенту код и дождитесь подключения."}
                                         </p>
                                     </div>
@@ -361,7 +370,7 @@ export function SupportOperatorPage() {
                                         <button
                                             type="button"
                                             onClick={handleRequestControl}
-                                            disabled={!clientConnected || controlAllowed || controlRequested}
+                                            disabled={!screenSharing || controlAllowed || controlRequested}
                                             className={
                                                 controlAllowed
                                                     ? "rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-black text-blue-700"
@@ -407,6 +416,7 @@ export function SupportOperatorPage() {
                                     </div>
                                 </div>
 
+                                {screenSharing ? (
                                 <EducationStreamPanel
                                     pc={clientPc}
                                     title="Экран клиента"
@@ -428,6 +438,21 @@ export function SupportOperatorPage() {
                                     controlProfile="support_operator_view_client"
                                     controlSupportCode={sessionCode}
                                 />
+                                ) : (
+                                    <div className="flex aspect-video flex-col items-center justify-center rounded-[26px] bg-slate-950 p-8 text-center">
+                                        <ShieldOff size={52} className="mb-5 text-slate-400" />
+                                        <h3 className="text-xl font-black text-white">
+                                            {clientConnected
+                                                ? "Демонстрация экрана отключена"
+                                                : "Ожидание клиента"}
+                                        </h3>
+                                        <p className="mt-3 max-w-md text-sm font-semibold leading-6 text-slate-400">
+                                            {clientConnected
+                                                ? "Клиент самостоятельно включает демонстрацию экрана."
+                                                : "Передайте клиенту код сессии."}
+                                        </p>
+                                    </div>
+                                )}
                             </section>
 
                             <ChatPanel

@@ -30,10 +30,12 @@ public class FrameController {
 
     @GetMapping("/latest/{pcId}")
     public ResponseEntity<Map<String, String>> getLatestFrame(
-            @PathVariable Long pcId
+            @PathVariable Long pcId,
+            HttpServletRequest request
     ) {
+        String email = currentUserService.extractUsername(request);
         return ResponseEntity.ok(
-                frameService.getLatestFrame(pcId)
+                frameService.getLatestFrame(pcId, email)
         );
     }
 

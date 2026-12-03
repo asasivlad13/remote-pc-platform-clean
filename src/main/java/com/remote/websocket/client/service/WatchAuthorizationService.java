@@ -20,6 +20,7 @@ import tools.jackson.databind.JsonNode;
 
 import java.util.Optional;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 public class WatchAuthorizationService {
 
@@ -52,53 +53,65 @@ public class WatchAuthorizationService {
     @Transactional(readOnly = true)
     public Optional<AuthorizedWatch> authorize(JsonNode json, String profile) {
         if (json == null || profile == null) {
+            log.warn("Watch denied: reason=INVALID_REQUEST");
             return Optional.empty();
         }
         JsonNode pcNode = json.get("pcId");
         if (pcNode == null || !pcNode.isIntegralNumber() || !pcNode.canConvertToLong()) {
+            log.warn("Watch denied: reason=INVALID_PC_ID_FORMAT");
             return Optional.empty();
         }
         long pcId = pcNode.asLong();
         if (pcId <= 0) {
+            log.warn("Watch denied: reason=INVALID_PC_ID_VALUE");
             return Optional.empty();
         }
         String token = text(json, "token");
         if (token == null) {
+            log.warn("Watch denied: reason=TOKEN_MISSING");
             return Optional.empty();
         }
         try {
             if (!jwtUtil.validateToken(token)
                     || !JwtUtil.SESSION_ACCESS_TOKEN_TYPE.equals(jwtUtil.extractTokenType(token))) {
+                log.warn("Watch denied: reason=INVALID_TOKEN_OR_TOKEN_TYPE");
                 return Optional.empty();
             }
         } catch (IllegalArgumentException e) {
+            log.warn("Watch denied: reason=TOKEN_PARSE_ERROR");
             return Optional.empty();
         }
 
         Optional<String> email = authSecurity.validateAndExtractEmail(token);
         if (email.isEmpty()) {
+            log.warn("Watch denied: reason=AUTH_SESSION_INVALID");
             return Optional.empty();
         }
         Optional<User> userOptional = userRepository.findByEmail(email.get());
         if (userOptional.isEmpty()) {
+            log.warn("Watch denied: reason=USER_NOT_FOUND");
             return Optional.empty();
         }
         User user = userOptional.get();
         if (!user.isEnabled() || !user.isAccountNonLocked()
                 || !user.isAccountNonExpired() || !user.isCredentialsNonExpired()) {
+            log.warn("Watch denied: reason=USER_ACCOUNT_INACTIVE");
             return Optional.empty();
         }
         Optional<Pc> pcOptional = pcRepository.findById(pcId);
         if (pcOptional.isEmpty()) {
+            log.warn("Watch denied: reason=PC_NOT_FOUND");
             return Optional.empty();
         }
         Pc pc = pcOptional.get();
 
         // The ID comes exclusively from the validated database entity, not client JSON.
         Long educationSessionId = null;
+        Long supportSessionId = null;
         switch (profile) {
             case "personal" -> {
                 if (!canViewPersonal(user, pc)) {
+                    log.warn("Watch denied: reason=PC_OWNER_MISMATCH");
                     return Optional.empty();
                 }
             }
@@ -106,21 +119,27 @@ public class WatchAuthorizationService {
                 Optional<Long> authorizedSessionId = authorizeEducationStudent(
                         user, pc, text(json, "educationCode"));
                 if (authorizedSessionId.isEmpty()) {
+                    log.warn("Watch denied: reason=EDUCATION_ACCESS_DENIED");
                     return Optional.empty();
                 }
                 educationSessionId = authorizedSessionId.get();
             }
             case "support_operator_view_client" -> {
-                if (!canViewSupport(user, pc, text(json, "supportCode"))) {
+                Optional<Long> authorizedSessionId = authorizeSupport(
+                        user, pc, text(json, "supportCode"));
+                if (authorizedSessionId.isEmpty()) {
+                    log.warn("Watch denied: reason=SUPPORT_ACCESS_DENIED");
                     return Optional.empty();
                 }
+                supportSessionId = authorizedSessionId.get();
             }
             default -> {
+                log.warn("Watch denied: reason=UNSUPPORTED_PROFILE");
                 return Optional.empty();
             }
         }
 
-        return Optional.of(new AuthorizedWatch(user, pc, profile, educationSessionId));
+        return Optional.of(new AuthorizedWatch(user, pc, profile, educationSessionId, supportSessionId));
     }
 
     private boolean canViewPersonal(User user, Pc pc) {
@@ -148,21 +167,20 @@ public class WatchAuthorizationService {
                 ? Optional.of(session.getId()) : Optional.empty();
     }
 
-    private boolean canViewSupport(User operator, Pc pc, String supportCode) {
+    private Optional<Long> authorizeSupport(User operator, Pc pc, String supportCode) {
         if (supportCode == null) {
-            return false;
+            return Optional.empty();
         }
-        Optional<SupportSession> optionalSession = supportSessions.findBySessionCode(supportCode);
-        if (optionalSession.isEmpty()) {
-            return false;
-        }
-        SupportSession session = optionalSession.get();
-        return session.getStatus() == SupportSessionStatus.ACTIVE
-                && session.getOperator() != null
-                && session.getOperator().getId().equals(operator.getId())
-                && session.getClient() != null
-                && session.getClientPc() != null
-                && session.getClientPc().getId().equals(pc.getId());
+        return supportSessions.findBySessionCode(supportCode)
+                .filter(session ->
+                        session.getStatus() == SupportSessionStatus.ACTIVE
+                        && session.isScreenSharing()
+                        && session.getOperator() != null
+                        && session.getOperator().getId().equals(operator.getId())
+                        && session.getClient() != null
+                        && session.getClientPc() != null
+                        && session.getClientPc().getId().equals(pc.getId()))
+                .map(SupportSession::getId);
     }
 
     private String text(JsonNode json, String field) {
@@ -174,6 +192,6 @@ public class WatchAuthorizationService {
         return result.isEmpty() ? null : result;
     }
 
-    public record AuthorizedWatch(User user, Pc pc, String profile, Long educationSessionId) {
+    public record AuthorizedWatch(User user, Pc pc, String profile, Long educationSessionId, Long supportSessionId) {
     }
 }

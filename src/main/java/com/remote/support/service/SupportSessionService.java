@@ -9,6 +9,8 @@ import com.remote.support.dto.SupportSessionResponse;
 import com.remote.support.model.SupportSession;
 import com.remote.support.model.SupportSessionStatus;
 import com.remote.support.repository.SupportSessionRepository;
+import com.remote.websocket.client.service.SupportWatchRevokedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,13 +23,16 @@ public class SupportSessionService {
 
     private final SupportSessionRepository supportSessionRepository;
     private final UserRepository userRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     private final SecureRandom random = new SecureRandom();
 
     public SupportSessionService(SupportSessionRepository supportSessionRepository,
-                                 UserRepository userRepository) {
+                                 UserRepository userRepository,
+                                 ApplicationEventPublisher eventPublisher) {
         this.supportSessionRepository = supportSessionRepository;
         this.userRepository = userRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -104,9 +109,36 @@ public class SupportSessionService {
 
         if (!isFinishedOrCancelled(session)) {
             session.finish();
+            revokeWatch(session);
         }
 
         return toResponse(supportSessionRepository.save(session));
+    }
+
+    @Transactional
+    public SupportSessionResponse setScreenSharing(String clientUsername, String sessionCode, boolean enabled) {
+        User client = findUser(clientUsername);
+        SupportSession session = findSession(sessionCode);
+
+        checkActive(session);
+        checkClient(session, client);
+
+        if (!enabled || !session.isScreenSharing()) {
+            session.setControlRequested(false);
+            session.setControlAllowed(false);
+            session.setControlRequestedAt(null);
+            session.setControlAllowedAt(null);
+        }
+
+        session.setScreenSharing(enabled);
+
+        SupportSession saved = supportSessionRepository.save(session);
+
+        if (!enabled) {
+            revokeWatch(saved);
+        }
+
+        return toResponse(saved);
     }
 
     @Transactional
@@ -118,6 +150,10 @@ public class SupportSessionService {
 
         if (!session.getOperator().getId().equals(operator.getId())) {
             throw forbidden("ONLY_OPERATOR_CAN_REQUEST_CONTROL", "Только оператор может запросить управление");
+        }
+
+        if (!session.isScreenSharing()) {
+            throw conflict("SCREEN_SHARING_DISABLED", "Клиент ещё не разрешил демонстрацию экрана");
         }
 
         session.setControlRequested(true);
@@ -135,6 +171,10 @@ public class SupportSessionService {
 
         checkActive(session);
         checkClient(session, client);
+
+        if (!session.isScreenSharing()) {
+            throw conflict("SCREEN_SHARING_DISABLED", "Демонстрация экрана отключена");
+        }
 
         if (!session.isControlRequested()) {
             throw conflict("CONTROL_NOT_REQUESTED", "Оператор ещё не запрашивал управление");
@@ -211,7 +251,18 @@ public class SupportSessionService {
             return false;
         }
 
-        return session.isControlAllowed();
+        return session.isScreenSharing() && session.isControlAllowed();
+    }
+
+    private void revokeWatch(SupportSession session) {
+        if (session.getId() != null && session.getClientPc() != null) {
+            eventPublisher.publishEvent(
+                    new SupportWatchRevokedEvent(
+                            session.getId(),
+                            session.getClientPc().getId()
+                    )
+            );
+        }
     }
 
     private Pc findOnlineClientPc(User client) {
@@ -235,6 +286,7 @@ public class SupportSessionService {
                 .forEach(session -> {
                     session.finish();
                     supportSessionRepository.save(session);
+                    revokeWatch(session);
                 });
 
         supportSessionRepository
@@ -314,6 +366,7 @@ public class SupportSessionService {
                 session.getClientPc() != null ? session.getClientPc().getScreenWidth() : null,
                 session.getClientPc() != null ? session.getClientPc().getScreenHeight() : null,
 
+                session.isScreenSharing(),
                 session.isControlRequested(),
                 session.isControlAllowed(),
                 session.getControlRequestedAt(),

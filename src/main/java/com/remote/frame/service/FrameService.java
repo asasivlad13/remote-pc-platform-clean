@@ -1,6 +1,8 @@
 package com.remote.frame.service;
 
+import com.remote.core.exception.BusinessException;
 import com.remote.core.model.User;
+import org.springframework.http.HttpStatus;
 import com.remote.core.repository.UserRepository;
 import com.remote.frame.dto.FrameUploadRequest;
 import com.remote.pc.model.Pc;
@@ -81,8 +83,31 @@ public class FrameService {
     }
 
     public Map<String, String> getLatestFrame(
-            Long pcId
+            Long pcId,
+            String email
     ) {
+        User user = userRepository.findByUsername(email)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.FORBIDDEN,
+                        "FRAME_ACCESS_DENIED",
+                        "Доступ к кадру запрещён"
+                ));
+
+        Pc pc = pcRepository.findById(pcId)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.FORBIDDEN,
+                        "FRAME_ACCESS_DENIED",
+                        "Доступ к кадру запрещён"
+                ));
+
+        if (pc.getUser() == null || !user.getId().equals(pc.getUser().getId())) {
+            throw new BusinessException(
+                    HttpStatus.FORBIDDEN,
+                    "FRAME_ACCESS_DENIED",
+                    "Доступ к кадру запрещён"
+            );
+        }
+
         String imageBase64 =
                 lastFrames.get(pcId);
 

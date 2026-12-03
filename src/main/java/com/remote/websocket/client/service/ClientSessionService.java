@@ -43,6 +43,7 @@ public class ClientSessionService {
 
     // Trusted education session ID returned by WatchAuthorizationService.
     private final Map<String, Long> sessionEducationIds = new ConcurrentHashMap<>();
+    private final Map<String, Long> sessionSupportIds = new ConcurrentHashMap<>();
 
     private final Map<String, String> sessionProfiles =
             new ConcurrentHashMap<>();
@@ -127,6 +128,9 @@ public class ClientSessionService {
         sessionPcIds.put(session.getId(), pcId);
         if (access.educationSessionId() != null) {
             sessionEducationIds.put(session.getId(), access.educationSessionId());
+        }
+        if (access.supportSessionId() != null) {
+            sessionSupportIds.put(session.getId(), access.supportSessionId());
         }
         sessionUsernames.put(session.getId(), username);
         sessionProfiles.put(session.getId(), profile);
@@ -277,6 +281,7 @@ public class ClientSessionService {
 
         sessionPcIds.remove(session.getId());
         sessionEducationIds.remove(session.getId());
+        sessionSupportIds.remove(session.getId());
 
         sessionProfiles.remove(
                 session.getId()
@@ -406,6 +411,52 @@ public class ClientSessionService {
             }
         }
         return true;
+    }
+
+    public synchronized int revokeSupportViewers(
+            Long supportSessionId,
+            Long pcId,
+            ClientViewerRegistry viewerRegistry,
+            Consumer<WebSocketSession> closeSignalling
+    ) {
+        int revoked = 0;
+
+        for (WebSocketSession viewer : viewerRegistry.getViewers(pcId)) {
+            if (!supportSessionId.equals(sessionSupportIds.get(viewer.getId()))) {
+                continue;
+            }
+
+            sessionPcIds.remove(viewer.getId());
+
+            try {
+                closeSignalling.accept(viewer);
+            } catch (RuntimeException ex) {
+                log.warn("Unable to close support signalling: sessionId={}",
+                        viewer.getId(), ex);
+            }
+
+            try {
+                closeSession(viewer);
+            } catch (RuntimeException ex) {
+                log.error("Unable to close support session history: sessionId={}",
+                        viewer.getId(), ex);
+            }
+
+            if (viewer.isOpen()) {
+                try {
+                    webSocketMessageSender.send(viewer,
+                            new TextMessage("{\"type\":\"watch_revoked\","
+                                    + "\"message\":\"Клиент отключил демонстрацию экрана\"}"));
+                } catch (IOException | RuntimeException ex) {
+                    log.debug("Unable to notify support viewer: sessionId={}",
+                            viewer.getId(), ex);
+                }
+            }
+
+            revoked++;
+        }
+
+        return revoked;
     }
 
     private RemoteSession createRemoteSession(

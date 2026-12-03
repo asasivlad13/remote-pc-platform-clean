@@ -2,6 +2,8 @@ package com.remote.websocket.client.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.socket.WebSocketSession;
@@ -23,6 +25,20 @@ public class ActiveWatchRevocationService {
         this.viewerRegistry = viewerRegistry;
         this.clientSessionService = clientSessionService;
         this.webRtcSignallingService = webRtcSignallingService;
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onSupportWatchRevoked(SupportWatchRevokedEvent event) {
+        int revoked = clientSessionService.revokeSupportViewers(
+                event.supportSessionId(),
+                event.pcId(),
+                viewerRegistry,
+                webRtcSignallingService::closeForViewer
+        );
+
+        log.info("Support watch revocation finished: supportSessionId={}, revoked={}",
+                event.supportSessionId(), revoked);
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)

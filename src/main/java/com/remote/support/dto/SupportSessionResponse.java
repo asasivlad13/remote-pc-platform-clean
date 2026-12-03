@@ -29,6 +29,7 @@ public record SupportSessionResponse(
         Integer screenWidth,
         Integer screenHeight,
 
+        Boolean screenSharing,
         Boolean controlRequested,
         Boolean controlAllowed,
         Instant controlRequestedAt,

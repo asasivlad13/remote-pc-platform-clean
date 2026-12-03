@@ -9,6 +9,8 @@ import {
     FileText,
     Headphones,
     Loader2,
+    Monitor,
+    MonitorOff,
     LogOut,
     Send,
     ShieldCheck,
@@ -25,6 +27,7 @@ import {
     getSupportSession,
     rejectSupportFile,
     sendSupportChatMessage,
+    setSupportScreenSharing,
 } from "../features/support/supportApi";
 import type {
     SupportChatMessageResponse,
@@ -48,6 +51,11 @@ export function SupportClientPage() {
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(true);
+    const [screenChanging, setScreenChanging] = useState(false);
+    const screenChangingRef = useRef(false);
+    const sessionRevisionRef = useRef(0);
+
+    const screenSharing = session?.screenSharing === true;
 
     useEffect(() => {
         void loadAll();
@@ -97,7 +105,12 @@ export function SupportClientPage() {
 
             setError("");
 
+            const revision = sessionRevisionRef.current;
             const sessionResult = await getSupportSession(sessionCode);
+
+            if (revision !== sessionRevisionRef.current || screenChangingRef.current) {
+                return;
+            }
             setSession(sessionResult);
 
             if (isFinishedStatus(sessionResult.status)) {
@@ -146,6 +159,35 @@ export function SupportClientPage() {
     function copyCode() {
         void navigator.clipboard.writeText(sessionCode);
         showNotice("Код скопирован");
+    }
+
+    async function toggleScreenSharing() {
+        if (session?.status !== "ACTIVE" || screenChangingRef.current) {
+            return;
+        }
+
+        const enabled = !screenSharing;
+
+        screenChangingRef.current = true;
+        sessionRevisionRef.current++;
+        setScreenChanging(true);
+
+        try {
+            const result = await setSupportScreenSharing(sessionCode, enabled);
+            setSession(result);
+            showNotice(enabled
+                ? "Демонстрация экрана включена"
+                : "Демонстрация экрана и управление отключены");
+        } catch (e) {
+            showNotice(e instanceof Error
+                ? e.message
+                : "Не удалось изменить демонстрацию экрана");
+        } finally {
+            sessionRevisionRef.current++;
+            screenChangingRef.current = false;
+            setScreenChanging(false);
+            await loadAll(false);
+        }
     }
 
     async function allowControl() {
@@ -357,15 +399,50 @@ export function SupportClientPage() {
                                 </h2>
 
                                 <p className="mt-3 text-sm font-semibold leading-6 text-slate-500">
-                                    Оператор может смотреть ваш экран, но управление вашим ПК
-                                    будет доступно только после вашего разрешения.
+                                    Вы самостоятельно решаете, когда показывать экран оператору.
+                                    Удалённое управление требует отдельного разрешения.
                                 </p>
+
+                                <div className="mt-6 rounded-3xl border border-slate-200 bg-slate-50 p-5">
+                                    <div className="flex flex-wrap items-center justify-between gap-4">
+                                        <div>
+                                            <h3 className="text-lg font-black text-slate-950">
+                                                Демонстрация экрана
+                                            </h3>
+                                            <p className={screenSharing
+                                                ? "mt-2 text-sm font-bold text-emerald-700"
+                                                : "mt-2 text-sm font-semibold text-slate-500"}>
+                                                {screenSharing
+                                                    ? "Ваш экран доступен оператору"
+                                                    : "Оператор не видит ваш экран"}
+                                            </p>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={toggleScreenSharing}
+                                            disabled={session?.status !== "ACTIVE" || screenChanging}
+                                            className={screenSharing
+                                                ? "inline-flex h-14 items-center justify-center gap-3 rounded-2xl border border-red-200 bg-white px-6 text-sm font-black text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                                                : "inline-flex h-14 items-center justify-center gap-3 rounded-2xl bg-blue-600 px-6 text-sm font-black text-white transition hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400"}
+                                        >
+                                            {screenSharing
+                                                ? <MonitorOff size={20} />
+                                                : <Monitor size={20} />}
+                                            {screenChanging
+                                                ? "Подождите..."
+                                                : screenSharing
+                                                    ? "Скрыть экран"
+                                                    : "Показать экран"}
+                                        </button>
+                                    </div>
+                                </div>
 
                                 <div className="mt-6 grid grid-cols-2 gap-3 max-md:grid-cols-1">
                                     <button
                                         type="button"
                                         onClick={allowControl}
-                                        disabled={session?.status !== "ACTIVE" || !session?.controlRequested || session?.controlAllowed}
+                                        disabled={session?.status !== "ACTIVE" || !screenSharing || screenChanging || !session?.controlRequested || session?.controlAllowed}
                                         className={
                                             session?.controlAllowed
                                                 ? "inline-flex h-14 items-center justify-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-6 text-sm font-black text-emerald-700"
@@ -383,7 +460,7 @@ export function SupportClientPage() {
                                     <button
                                         type="button"
                                         onClick={denyControl}
-                                        disabled={session?.status !== "ACTIVE" || (!session?.controlRequested && !session?.controlAllowed)}
+                                        disabled={session?.status !== "ACTIVE" || screenChanging || (!session?.controlRequested && !session?.controlAllowed)}
                                         className="inline-flex h-14 items-center justify-center gap-3 rounded-2xl border border-red-200 bg-white px-6 text-sm font-black text-red-600 shadow-sm transition hover:bg-red-50 disabled:border-slate-200 disabled:text-slate-300 disabled:hover:bg-white"
                                     >
                                         <X size={20} />
@@ -396,7 +473,7 @@ export function SupportClientPage() {
                                         ? "Вы разрешили оператору управление этим ПК. Можно запретить управление в любой момент."
                                         : session?.controlRequested
                                             ? "Оператор запросил управление вашим ПК. Разрешайте управление только если доверяете оператору."
-                                            : "Оператор может смотреть ваш экран. Управление появится только после вашего разрешения."}
+                                            : "Управление доступно только после включения демонстрации и вашего отдельного разрешения."}
                                 </div>
                             </section>
 

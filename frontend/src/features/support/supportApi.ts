@@ -124,6 +124,18 @@ export async function finishSupportSession(
     );
 }
 
+export async function setSupportScreenSharing(
+    sessionCode: string,
+    enabled: boolean,
+): Promise<SupportSessionResponse> {
+    return postNoBody<SupportSessionResponse>(
+        `${getApiBaseUrl()}/api/support/sessions/${encodeURIComponent(sessionCode)}/screen/${enabled ? "show" : "hide"}`,
+        enabled
+            ? "Не удалось показать экран"
+            : "Не удалось скрыть экран",
+    );
+}
+
 export async function requestSupportControl(
     sessionCode: string,
 ): Promise<SupportSessionResponse> {
