@@ -1,13 +1,29 @@
 import axios from "axios";
-import { useAuthStore } from "../../features/auth/authStore";
+import type { InternalAxiosRequestConfig } from "axios";
+import {
+    getValidAccessToken,
+    refreshAccessToken,
+} from "../../features/auth/authSession";
+
+type RetryConfig = InternalAxiosRequestConfig & {
+    _retry?: boolean;
+};
 
 export const apiClient = axios.create({
     baseURL: "",
     timeout: 15000,
 });
 
-apiClient.interceptors.request.use((config) => {
-    const token = useAuthStore.getState().token;
+function isPublicAuthRequest(url?: string): boolean {
+    return /^\/auth\/(?:session\/(?:login|refresh|logout)|login|register|verify-email|forgot-password|reset-password)(?:\?|$)/.test(url || "");
+}
+
+apiClient.interceptors.request.use(async (config) => {
+    if (isPublicAuthRequest(config.url)) {
+        return config;
+    }
+
+    const token = await getValidAccessToken();
 
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
@@ -18,14 +34,39 @@ apiClient.interceptors.request.use((config) => {
 
 apiClient.interceptors.response.use(
     (response) => response,
-    (error) => {
-        const status = error.response?.status;
-
-        if (status === 401 || status === 403) {
-            useAuthStore.getState().logout();
-            window.location.href = "/login";
+    async (error: unknown) => {
+        if (!axios.isAxiosError(error)) {
+            return Promise.reject(error);
         }
 
-        return Promise.reject(error);
+        const config = error.config as RetryConfig | undefined;
+
+        if (
+            error.response?.status !== 401 ||
+            !config ||
+            config._retry ||
+            isPublicAuthRequest(config.url)
+        ) {
+            return Promise.reject(error);
+        }
+
+        const authorization = config.headers.get("Authorization");
+
+        if (
+            typeof authorization !== "string" ||
+            !authorization.startsWith("Bearer ")
+        ) {
+            return Promise.reject(error);
+        }
+
+        config._retry = true;
+
+        const token = await refreshAccessToken(
+            authorization.substring(7),
+        );
+
+        config.headers.Authorization = `Bearer ${token}`;
+
+        return apiClient(config);
     },
 );

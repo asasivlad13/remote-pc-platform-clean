@@ -1,3 +1,4 @@
+import { authFetch } from "../../shared/api/authFetch";
 import type {
     SupportChatMessageResponse,
     SupportFileResponse,
@@ -14,20 +15,9 @@ function getApiBaseUrl(): string {
     return `${window.location.protocol}//${window.location.hostname}:8080`;
 }
 
-function getAuthToken(): string {
-    return localStorage.getItem("token") || "";
-}
-
 function getJsonHeaders(): HeadersInit {
     return {
-        Authorization: `Bearer ${getAuthToken()}`,
         "Content-Type": "application/json",
-    };
-}
-
-function getAuthHeaders(): HeadersInit {
-    return {
-        Authorization: `Bearer ${getAuthToken()}`,
     };
 }
 
@@ -62,7 +52,7 @@ async function postJson<T>(
     body: unknown,
     fallbackMessage: string,
 ): Promise<T> {
-    const response = await fetch(url, {
+    const response = await authFetch(url, {
         method: "POST",
         headers: getJsonHeaders(),
         body: JSON.stringify(body),
@@ -75,9 +65,8 @@ async function postNoBody<T>(
     url: string,
     fallbackMessage: string,
 ): Promise<T> {
-    const response = await fetch(url, {
+    const response = await authFetch(url, {
         method: "POST",
-        headers: getAuthHeaders(),
     });
 
     return readJsonOrThrow<T>(response, fallbackMessage);
@@ -98,10 +87,9 @@ export async function createSupportSession(
 export async function getSupportSession(
     sessionCode: string,
 ): Promise<SupportSessionResponse> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/support/sessions/${encodeURIComponent(sessionCode)}`,
         {
-            headers: getAuthHeaders(),
         },
     );
 
@@ -114,11 +102,10 @@ export async function getSupportSession(
 export async function joinSupportSession(
     sessionCode: string,
 ): Promise<SupportSessionResponse> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/support/sessions/${encodeURIComponent(sessionCode)}/join`,
         {
             method: "POST",
-            headers: getAuthHeaders(),
         },
     );
 
@@ -167,10 +154,9 @@ export async function denySupportControl(
 export async function getSupportChatMessages(
     sessionCode: string,
 ): Promise<SupportChatMessageResponse[]> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/support/sessions/${encodeURIComponent(sessionCode)}/chat`,
         {
-            headers: getAuthHeaders(),
         },
     );
 
@@ -197,10 +183,9 @@ export async function sendSupportChatMessage(
 export async function getSupportFiles(
     sessionCode: string,
 ): Promise<SupportFileResponse[]> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/support/sessions/${encodeURIComponent(sessionCode)}/files`,
         {
-            headers: getAuthHeaders(),
         },
     );
 
@@ -221,11 +206,10 @@ export async function uploadSupportFile({
     const formData = new FormData();
     formData.append("file", file);
 
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/support/sessions/${encodeURIComponent(sessionCode)}/files/upload`,
         {
             method: "POST",
-            headers: getAuthHeaders(),
             body: formData,
         },
     );
@@ -261,10 +245,9 @@ export async function downloadSupportFile(
     fileId: number,
     fallbackFilename = "support-file",
 ): Promise<void> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/support/sessions/${encodeURIComponent(sessionCode)}/files/${fileId}/download`,
         {
-            headers: getAuthHeaders(),
         },
     );
 

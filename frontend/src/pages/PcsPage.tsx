@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+import { authFetch } from "../shared/api/authFetch";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -56,25 +57,6 @@ function getApiBaseUrl(): string {
     return `${window.location.protocol}//${window.location.hostname}:8080`;
 }
 
-function getAuthToken(): string {
-    return localStorage.getItem("token") || "";
-}
-
-function getAuthHeaders(json = false): HeadersInit {
-    const token = getAuthToken();
-    const headers: Record<string, string> = {};
-
-    if (token) {
-        headers.Authorization = `Bearer ${token}`;
-    }
-
-    if (json) {
-        headers["Content-Type"] = "application/json";
-    }
-
-    return headers;
-}
-
 async function readJsonOrThrow<T>(
     response: Response,
     fallbackMessage: string,
@@ -108,9 +90,9 @@ async function createEducationSessionRequest({
     teacherPcId: number;
     title: string;
 }): Promise<CreateEducationSessionResponse> {
-    const response = await fetch(`${getApiBaseUrl()}/api/education/sessions`, {
+    const response = await authFetch(`${getApiBaseUrl()}/api/education/sessions`, {
         method: "POST",
-        headers: getAuthHeaders(true),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             teacherPcId,
             title: title.trim() || "Учебная сессия",
@@ -135,9 +117,9 @@ async function joinEducationSessionRequest({
     sessionCode: string;
     displayName: string;
 }): Promise<JoinEducationParticipantResponse> {
-    const response = await fetch(`${getApiBaseUrl()}/api/education/participants/join`, {
+    const response = await authFetch(`${getApiBaseUrl()}/api/education/participants/join`, {
         method: "POST",
-        headers: getAuthHeaders(true),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             sessionCode,
             displayName,
@@ -153,10 +135,9 @@ async function joinEducationSessionRequest({
 async function getMyEducationParticipantStatus(
     sessionCode: string,
 ): Promise<JoinEducationParticipantResponse> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/participants/my/${encodeURIComponent(sessionCode)}`,
         {
-            headers: getAuthHeaders(),
         },
     );
 

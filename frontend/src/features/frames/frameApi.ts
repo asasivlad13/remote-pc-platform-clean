@@ -1,3 +1,4 @@
+import { authFetch } from "../../shared/api/authFetch";
 export type PcFramesResponse = Record<string, string>;
 
 function getApiBaseUrl(): string {
@@ -11,12 +12,8 @@ function getApiBaseUrl(): string {
 }
 
 export async function getMyPcsFrames(): Promise<PcFramesResponse> {
-    const token = localStorage.getItem("token");
 
-    const response = await fetch(`${getApiBaseUrl()}/api/frames/my-pcs-frames`, {
-        headers: {
-            Authorization: `Bearer ${token}`,
-        },
+    const response = await authFetch(`${getApiBaseUrl()}/api/frames/my-pcs-frames`, {
     });
 
     if (!response.ok) {

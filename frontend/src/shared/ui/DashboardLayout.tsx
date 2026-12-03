@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { ReactNode } from "react";
+import { logoutSession } from "../../features/auth/authSession";
 import {
     Clock,
     GraduationCap,
@@ -43,7 +45,7 @@ export function DashboardLayout({
     const location = useLocation();
 
     const username = useAuthStore((state) => state.username);
-    const logout = useAuthStore((state) => state.logout);
+    const [loggingOut, setLoggingOut] = useState(false);
 
     const isPcsPage = location.pathname.startsWith("/pcs");
     const isEducationPage =
@@ -53,9 +55,21 @@ export function DashboardLayout({
     const isHistoryPage = location.pathname.startsWith("/history");
     const isSettingsPage = location.pathname.startsWith("/settings");
 
-    function handleLogout() {
-        logout();
-        window.location.href = "/login";
+    async function handleLogout() {
+        if (loggingOut) {
+            return;
+        }
+
+        setLoggingOut(true);
+
+        try {
+            await logoutSession();
+            window.location.replace("/login");
+        } catch {
+            window.alert("Не удалось завершить сеанс. Проверьте соединение и повторите попытку.");
+        } finally {
+            setLoggingOut(false);
+        }
     }
 
     function openEducation() {
@@ -190,6 +204,7 @@ export function DashboardLayout({
                         <button
                             type="button"
                             onClick={handleLogout}
+                            disabled={loggingOut}
                             className="flex items-center gap-3 rounded-2xl px-2 py-1 transition hover:bg-slate-50"
                         >
                             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-100 to-slate-100 text-lg font-black text-blue-700">

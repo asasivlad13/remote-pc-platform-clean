@@ -1,3 +1,4 @@
+import { authFetch } from "../../shared/api/authFetch";
 import type { ConnectionHistoryItem } from "./historyTypes";
 
 function getApiBaseUrl(): string {
@@ -8,22 +9,6 @@ function getApiBaseUrl(): string {
     }
 
     return `${window.location.protocol}//${window.location.hostname}:8080`;
-}
-
-function getAuthToken(): string {
-    return localStorage.getItem("token") || "";
-}
-
-function getAuthHeaders(): HeadersInit {
-    const token = getAuthToken();
-
-    if (!token) {
-        return {};
-    }
-
-    return {
-        Authorization: `Bearer ${token}`,
-    };
 }
 
 async function readJsonOrThrow<T>(
@@ -96,9 +81,8 @@ function normalizeHistoryResponse(data: unknown): ConnectionHistoryItem[] {
 }
 
 export async function getConnectionHistory(): Promise<ConnectionHistoryItem[]> {
-    const response = await fetch(`${getApiBaseUrl()}/api/history`, {
+    const response = await authFetch(`${getApiBaseUrl()}/api/history`, {
         method: "GET",
-        headers: getAuthHeaders(),
     });
 
     const data = await readJsonOrThrow<unknown>(

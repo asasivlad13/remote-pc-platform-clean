@@ -1,3 +1,4 @@
+import { getPcById } from "../features/pcs/pcApi";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -8,16 +9,6 @@ import {
 } from "../features/mobileRemote/mobileRemoteSocket";
 
 type Mode = "touch" | "scroll";
-
-function getApiBaseUrl(): string {
-    const explicitUrl = import.meta.env.VITE_API_BASE_URL as string | undefined;
-
-    if (explicitUrl && explicitUrl.trim()) {
-        return explicitUrl.trim();
-    }
-
-    return `${window.location.protocol}//${window.location.hostname}:8080`;
-}
 
 export function TouchpadRemotePage() {
     const navigate = useNavigate();
@@ -89,16 +80,7 @@ export function TouchpadRemotePage() {
 
     async function loadPcInfo() {
         try {
-            const token = localStorage.getItem("token") || "";
-            const response = await fetch(`${getApiBaseUrl()}/pcs/${pcId}`, {
-                headers: token ? { Authorization: `Bearer ${token}` } : {},
-            });
-
-            if (!response.ok) {
-                return;
-            }
-
-            const pc = await response.json();
+            const pc = await getPcById(pcId);
 
             const width = Number(pc.screenWidth || 1920);
             const height = Number(pc.screenHeight || 1080);

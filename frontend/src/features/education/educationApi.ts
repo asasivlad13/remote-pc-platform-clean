@@ -1,3 +1,4 @@
+import { authFetch } from "../../shared/api/authFetch";
 import { getUserDisplayName } from "../profile/userDisplayName";
 
 import type {
@@ -19,13 +20,8 @@ function getApiBaseUrl(): string {
     return `${window.location.protocol}//${window.location.hostname}:8080`;
 }
 
-function getAuthToken(): string {
-    return localStorage.getItem("token") || "";
-}
-
-function getAuthHeaders(): HeadersInit {
+function getJsonHeaders(): HeadersInit {
     return {
-        Authorization: `Bearer ${getAuthToken()}`,
         "Content-Type": "application/json",
     };
 }
@@ -61,9 +57,9 @@ async function postJson<T>(
     body: unknown,
     fallbackMessage: string,
 ): Promise<T> {
-    const response = await fetch(url, {
+    const response = await authFetch(url, {
         method: "POST",
-        headers: getAuthHeaders(),
+        headers: getJsonHeaders(),
         body: JSON.stringify(body),
     });
 
@@ -103,10 +99,10 @@ export async function createEducationSession({
 export async function getEducationSession(
     sessionCode: string,
 ): Promise<EducationSessionResponse> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/sessions/${encodeURIComponent(sessionCode)}`,
         {
-            headers: getAuthHeaders(),
+            headers: getJsonHeaders(),
         },
     );
 
@@ -117,10 +113,10 @@ export async function getEducationSession(
 }
 
 export async function getMyActiveTeacherSession(): Promise<EducationSessionResponse | null> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/sessions/my-active/teacher`,
         {
-            headers: getAuthHeaders(),
+            headers: getJsonHeaders(),
         },
     );
 
@@ -135,10 +131,10 @@ export async function getMyActiveTeacherSession(): Promise<EducationSessionRespo
 }
 
 export async function getMyActiveStudentSession(): Promise<EducationSessionResponse | null> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/sessions/my-active/student`,
         {
-            headers: getAuthHeaders(),
+            headers: getJsonHeaders(),
         },
     );
 
@@ -190,10 +186,10 @@ export async function leaveEducationSession(sessionCode: string): Promise<unknow
 export async function getMyEducationParticipantStatus(
     sessionCode: string,
 ): Promise<EducationParticipantResponse> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/participants/my/${encodeURIComponent(sessionCode)}`,
         {
-            headers: getAuthHeaders(),
+            headers: getJsonHeaders(),
         },
     );
 
@@ -206,10 +202,10 @@ export async function getMyEducationParticipantStatus(
 export async function getEducationParticipants(
     sessionCode: string,
 ): Promise<EducationParticipantResponse[]> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/participants/${encodeURIComponent(sessionCode)}`,
         {
-            headers: getAuthHeaders(),
+            headers: getJsonHeaders(),
         },
     );
 
@@ -329,10 +325,10 @@ export async function rejectEducationScreenShare(
 export async function getActiveEducationScreenShare(
     sessionCode: string,
 ): Promise<ActiveScreenShareResponse | null> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/screen-share/active/${encodeURIComponent(sessionCode)}`,
         {
-            headers: getAuthHeaders(),
+            headers: getJsonHeaders(),
         },
     );
 
@@ -350,10 +346,10 @@ export async function getActiveEducationScreenShare(
 export async function getEducationEvents(
     sessionCode: string,
 ): Promise<EducationEventResponse[]> {
-    const eventsResponse = await fetch(
+    const eventsResponse = await authFetch(
         `${getApiBaseUrl()}/api/education/events/${encodeURIComponent(sessionCode)}`,
         {
-            headers: getAuthHeaders(),
+            headers: getJsonHeaders(),
         },
     );
 
@@ -361,10 +357,10 @@ export async function getEducationEvents(
         return eventsResponse.json() as Promise<EducationEventResponse[]>;
     }
 
-    const timelineResponse = await fetch(
+    const timelineResponse = await authFetch(
         `${getApiBaseUrl()}/api/education/sessions/${encodeURIComponent(sessionCode)}/timeline`,
         {
-            headers: getAuthHeaders(),
+            headers: getJsonHeaders(),
         },
     );
 
@@ -378,10 +374,10 @@ export async function getEducationEvents(
 export async function getEducationChatMessages(
     sessionCode: string,
 ): Promise<EducationChatMessageResponse[]> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/chat/${encodeURIComponent(sessionCode)}`,
         {
-            headers: getAuthHeaders(),
+            headers: getJsonHeaders(),
         },
     );
 
@@ -410,12 +406,9 @@ export async function sendEducationChatMessage(
 export async function getEducationFiles(
     sessionCode: string,
 ): Promise<EducationFileResponse[]> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/files/${encodeURIComponent(sessionCode)}`,
         {
-            headers: {
-                Authorization: `Bearer ${getAuthToken()}`,
-            },
         },
     );
 
@@ -442,13 +435,10 @@ export async function uploadEducationFile({
         formData.append("recipientId", String(recipientId));
     }
 
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/files/${encodeURIComponent(sessionCode)}`,
         {
             method: "POST",
-            headers: {
-                Authorization: `Bearer ${getAuthToken()}`,
-            },
             body: formData,
         },
     );
@@ -463,12 +453,9 @@ export async function downloadEducationFile(
     fileId: number,
     fallbackFilename = "education-file",
 ): Promise<void> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/files/download/${fileId}`,
         {
-            headers: {
-                Authorization: `Bearer ${getAuthToken()}`,
-            },
         },
     );
 
@@ -512,9 +499,9 @@ function extractFilename(contentDisposition: string): string | null {
 export type TeacherScreenVisibility = { visible: boolean };
 
 export async function getTeacherScreenVisibility(sessionCode: string): Promise<TeacherScreenVisibility> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/sessions/${encodeURIComponent(sessionCode)}/teacher-screen`,
-        { headers: getAuthHeaders() },
+        { headers: getJsonHeaders() },
     );
     return readJsonOrThrow<TeacherScreenVisibility>(response, "Не удалось получить состояние демонстрации");
 }
@@ -523,9 +510,9 @@ export async function setTeacherScreenVisibility(
     sessionCode: string,
     visible: boolean,
 ): Promise<TeacherScreenVisibility> {
-    const response = await fetch(
+    const response = await authFetch(
         `${getApiBaseUrl()}/api/education/sessions/${encodeURIComponent(sessionCode)}/teacher-screen`,
-        { method: "PUT", headers: getAuthHeaders(), body: JSON.stringify({ visible }) },
+        { method: "PUT", headers: getJsonHeaders(), body: JSON.stringify({ visible }) },
     );
     return readJsonOrThrow<TeacherScreenVisibility>(response, "Не удалось изменить состояние демонстрации");
 }
