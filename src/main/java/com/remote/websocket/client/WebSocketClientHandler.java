@@ -149,11 +149,6 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
                 sendDenied(session, "webrtc_signal_denied", "Agent is unavailable");
                 return;
             }
-            ObjectNode response = objectMapper.createObjectNode();
-            response.put("type", "webrtc_signal_opened");
-            response.put("pcId", pcId);
-            response.put("connectionId", connectionId);
-            webSocketMessageSender.send(session, new TextMessage(response.toString()));
             return;
         }
 

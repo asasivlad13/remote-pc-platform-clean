@@ -72,8 +72,14 @@ public class WebRtcSignallingService {
         command.put("pcId", pcId);
         try {
             sender.send(agent, new TextMessage(command.toString()));
+
+            ObjectNode response = mapper.createObjectNode();
+            response.put("type", "webrtc_signal_opened");
+            response.put("pcId", pcId);
+            response.put("connectionId", id);
+            sender.send(viewer, new TextMessage(response.toString()));
         } catch (IOException | RuntimeException ex) {
-            forget(id);
+            close(id);
             throw ex;
         }
         return id;

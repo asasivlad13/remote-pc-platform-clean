@@ -94,8 +94,6 @@ export function useGStreamerWebRtc({
         let disposed = false;
 
         let peerConnection: RTCPeerConnection | null = null;
-        let signalSocket: WebSocket | null = null;
-        const useBackendSignalling = Boolean(sendWebRtcMessage && subscribeSignalling);
         let bridgeId: string | null = null;
         let unsubscribeBridge: (() => void) | null = null;
 
@@ -104,6 +102,9 @@ export function useGStreamerWebRtc({
         let sessionRetryTimer: number | null = null;
         let reconnectTimer: number | null = null;
         let fpsTimer: number | null = null;
+        let disconnectTimer: number | null = null;
+        let setupTimer: number | null = null;
+        let detachPlayingListener: (() => void) | null = null;
 
         let currentSessionId: string | null = null;
         let targetProducerPeerId: string | null = null;
@@ -111,7 +112,7 @@ export function useGStreamerWebRtc({
         let lastTotalFrames = 0;
 
         const streamName = pc.streamName;
-        const nextSignallingUrl = useBackendSignalling ? "backend:/ws/client" : buildSignallingUrl(pc.webrtcUrl);
+        const nextSignallingUrl = "backend:/ws/client";
 
         setSignallingUrl(nextSignallingUrl);
         setVideoError("");
@@ -120,21 +121,16 @@ export function useGStreamerWebRtc({
         setLatencyMs(null);
 
         function safeSend(payload: unknown) {
-            if (useBackendSignalling) {
-                if (!bridgeId || !sendWebRtcMessage || !payload || typeof payload !== "object") return;
-                try {
-                    sendWebRtcMessage({
-                        type: "webrtc_signal_send",
-                        connectionId: bridgeId,
-                        signal: payload as Record<string, unknown>,
-                    });
-                } catch (error) {
-                    console.warn("Backend signalling send failed", error);
-                }
-                return;
-            }
-            if (signalSocket?.readyState === WebSocket.OPEN) {
-                signalSocket.send(JSON.stringify(payload));
+            if (!bridgeId || !sendWebRtcMessage || !payload || typeof payload !== "object") return;
+
+            try {
+                sendWebRtcMessage({
+                    type: "webrtc_signal_send",
+                    connectionId: bridgeId,
+                    signal: payload as Record<string, unknown>,
+                });
+            } catch (error) {
+                console.warn("Backend signalling send failed", error);
             }
         }
 
@@ -167,7 +163,7 @@ export function useGStreamerWebRtc({
             stopProducerDiscoveryLoop();
 
             listRetryTimer = window.setInterval(() => {
-                if (useBackendSignalling ? !bridgeId : signalSocket?.readyState !== WebSocket.OPEN) {
+                if (!bridgeId) {
                     return;
                 }
 
@@ -183,7 +179,7 @@ export function useGStreamerWebRtc({
             stopSessionRetryLoop();
 
             sessionRetryTimer = window.setInterval(() => {
-                if (useBackendSignalling ? !bridgeId : signalSocket?.readyState !== WebSocket.OPEN) {
+                if (!bridgeId) {
                     return;
                 }
 
@@ -292,7 +288,26 @@ export function useGStreamerWebRtc({
             );
         }
 
+        function stopDisconnectTimer() {
+            if (disconnectTimer !== null) {
+                window.clearTimeout(disconnectTimer);
+                disconnectTimer = null;
+            }
+        }
+
+        function stopSetupTimer() {
+            if (setupTimer !== null) {
+                window.clearTimeout(setupTimer);
+                setupTimer = null;
+            }
+        }
+
         function cleanupCurrentConnection() {
+            stopDisconnectTimer();
+            stopSetupTimer();
+
+            detachPlayingListener?.();
+            detachPlayingListener = null;
             if (bridgeId && sendWebRtcMessage) {
                 try { sendWebRtcMessage({ type: "webrtc_signal_close", connectionId: bridgeId }); } catch { /* socket already closed */ }
             }
@@ -302,21 +317,6 @@ export function useGStreamerWebRtc({
             stopProducerDiscoveryLoop();
             stopSessionRetryLoop();
             stopFpsCounter();
-
-            if (signalSocket) {
-                signalSocket.onopen = null;
-                signalSocket.onmessage = null;
-                signalSocket.onerror = null;
-                signalSocket.onclose = null;
-
-                try {
-                    signalSocket.close();
-                } catch {
-                    // ignore
-                }
-
-                signalSocket = null;
-            }
 
             if (peerConnection) {
                 peerConnection.ontrack = null;
@@ -441,23 +441,35 @@ export function useGStreamerWebRtc({
                 }
 
                 if (data.sdp && data.sdp.type === "offer") {
-                    if (!peerConnection) {
+                    const connection = peerConnection;
+
+                    if (!connection) {
                         return;
                     }
+
+                    const isCurrent = () =>
+                        !disposed && peerConnection === connection;
 
                     offerReceived = true;
                     stopSessionRetryLoop();
                     setVideoStatus("offer_received");
 
-                    await peerConnection.setRemoteDescription(
+                    await connection.setRemoteDescription(
                         new RTCSessionDescription({
                             type: "offer",
                             sdp: data.sdp.sdp,
                         }),
                     );
 
-                    const answer = await peerConnection.createAnswer();
-                    await peerConnection.setLocalDescription(answer);
+                    if (!isCurrent()) return;
+
+                    const answer = await connection.createAnswer();
+
+                    if (!isCurrent()) return;
+
+                    await connection.setLocalDescription(answer);
+
+                    if (!isCurrent()) return;
 
                     safeSend({
                         type: "peer",
@@ -514,9 +526,7 @@ export function useGStreamerWebRtc({
             setVideoStatus("connecting");
             setVideoError("");
 
-            // Wait for an authorized watch before allocating a WebRTC peer.
-            // Revocation changes watchAccepted and the effect cleanup closes the old peer.
-            if (useBackendSignalling && (!watchAccepted || !sendWebRtcMessage || !subscribeSignalling)) {
+            if (!watchAccepted || !sendWebRtcMessage || !subscribeSignalling) {
                 setVideoStatus("closed");
                 return;
             }
@@ -529,10 +539,15 @@ export function useGStreamerWebRtc({
                 ],
             });
 
-            peerConnection.ontrack = async (event) => {
+            const connection = peerConnection;
+
+            const isCurrentConnection = () =>
+                !disposed && peerConnection === connection;
+
+            connection.ontrack = async (event) => {
                 const video = videoRef.current;
 
-                if (!video) {
+                if (!video || !isCurrentConnection()) {
                     return;
                 }
 
@@ -541,30 +556,75 @@ export function useGStreamerWebRtc({
                         ? event.streams[0]
                         : new MediaStream([event.track]);
 
-                video.srcObject = stream;
+                const isCurrentPlayback = () =>
+                    isCurrentConnection() &&
+                    videoRef.current === video &&
+                    video.srcObject === stream;
+
+                function markPlaying() {
+                    if (!isCurrentPlayback()) {
+                        return;
+                    }
+
+                    stopSetupTimer();
+                    setVideoError("");
+                    setVideoStatus("playing");
+                    startFpsCounter();
+                }
+
+                detachPlayingListener?.();
+
+                video.addEventListener("playing", markPlaying);
+
+                detachPlayingListener = () => {
+                    video.removeEventListener("playing", markPlaying);
+                };
+
                 video.muted = true;
+                video.defaultMuted = true;
                 video.autoplay = true;
                 video.playsInline = true;
+
+                if (video.srcObject !== stream) {
+                    video.srcObject = stream;
+                }
 
                 setVideoStatus("track_received");
 
                 try {
                     await video.play();
-                    setVideoError("");
-                    setVideoStatus("playing");
-                    startFpsCounter();
-                } catch {
-                    setVideoError("Браузер заблокировал автоматическое воспроизведение");
-                    setVideoStatus("error");
+
+                    if (isCurrentPlayback()) {
+                        markPlaying();
+                    }
+                } catch (error) {
+                    if (!isCurrentPlayback()) {
+                        return;
+                    }
+
+                    if (error instanceof DOMException) {
+                        if (error.name === "AbortError") {
+                            return;
+                        }
+
+                        if (error.name === "NotAllowedError") {
+                            stopSetupTimer();
+                            setVideoError("Браузер заблокировал автоматическое воспроизведение");
+                            setVideoStatus("error");
+                            return;
+                        }
+                    }
+
+                    console.warn("WebRTC video playback failed", error);
+
+                    scheduleReconnect(
+                        "Не удалось воспроизвести видеопоток. Переподключение..."
+                    );
                 }
             };
 
-            peerConnection.onicecandidate = (event) => {
-                if (useBackendSignalling ? !bridgeId : signalSocket?.readyState !== WebSocket.OPEN) {
-                    return;
-                }
-
-                if (!currentSessionId) {
+            connection.onicecandidate = (event) => {
+                if (!isCurrentConnection() || !bridgeId || !currentSessionId) {
                     return;
                 }
 
@@ -583,76 +643,76 @@ export function useGStreamerWebRtc({
                 });
             };
 
-            peerConnection.onconnectionstatechange = () => {
-                if (!peerConnection) {
+            connection.onconnectionstatechange = () => {
+                if (!isCurrentConnection()) {
                     return;
                 }
 
-                const state = peerConnection.connectionState;
+                const state = connection.connectionState;
 
                 if (state === "connected") {
-                    setVideoError("");
-                    setVideoStatus("connected");
+                    stopDisconnectTimer();
+                    return;
                 }
 
-                if (state === "failed" || state === "disconnected") {
+                if (state === "failed") {
                     scheduleReconnect("Трансляция переподключается...");
+                    return;
                 }
-            };
 
-            if (useBackendSignalling) {
-                unsubscribeBridge = subscribeSignalling!((envelope) => {
-                    if (disposed) return;
-                    if (envelope.type === "webrtc_signal_opened" && envelope.pcId === pcId && envelope.connectionId) {
-                        if (bridgeId) return;
-                        bridgeId = envelope.connectionId;
-                        setVideoStatus("signalling_connected");
-                    } else if (envelope.type === "webrtc_signal" && envelope.connectionId === bridgeId) {
-                        if (envelope.signal) {
-                            void handleSignalMessage(envelope.signal as SignalMessage).catch((error) => {
-                                console.error("GStreamer signalling failed", error);
-                                scheduleReconnect("Ошибка обработки WebRTC signalling");
-                            });
-                        } else if (envelope.event === "closed" || envelope.event === "error") {
-                            scheduleReconnect("Локальный signalling отключён");
+                if (state === "disconnected" && disconnectTimer === null) {
+                    disconnectTimer = window.setTimeout(() => {
+                        disconnectTimer = null;
+
+                        if (
+                            isCurrentConnection() &&
+                            connection.connectionState !== "connected"
+                        ) {
+                            scheduleReconnect("Трансляция переподключается...");
                         }
-                    } else if (envelope.type === "webrtc_signal_denied") {
-                        scheduleReconnect(envelope.message || "Доступ к signalling отклонён");
+                    }, 8000);
+                }
+            };
+
+            unsubscribeBridge = subscribeSignalling((envelope) => {
+                if (!isCurrentConnection()) return;
+
+                if (envelope.type === "webrtc_signal_opened" && envelope.pcId === pcId && envelope.connectionId) {
+                    if (bridgeId) return;
+
+                    bridgeId = envelope.connectionId;
+                    setVideoStatus("signalling_connected");
+                } else if (envelope.type === "webrtc_signal" && envelope.connectionId === bridgeId) {
+                    if (envelope.signal) {
+                        void handleSignalMessage(envelope.signal as SignalMessage).catch((error) => {
+                            if (!isCurrentConnection()) return;
+
+                            console.error("GStreamer signalling failed", error);
+                            scheduleReconnect("Ошибка обработки WebRTC signalling");
+                        });
+                    } else if (envelope.event === "closed" || envelope.event === "error") {
+                        scheduleReconnect("Локальный signalling отключён");
                     }
-                });
-                try {
-                    sendWebRtcMessage?.({ type: "webrtc_signal_open", pcId });
-                } catch {
-                    scheduleReconnect("Ожидание авторизации просмотра...");
+                } else if (envelope.type === "webrtc_signal_denied") {
+                    scheduleReconnect(envelope.message || "Доступ к signalling отклонён");
                 }
-                return;
+            });
+
+            setupTimer = window.setTimeout(() => {
+                setupTimer = null;
+
+                if (isCurrentConnection()) {
+                    scheduleReconnect(
+                        "Превышено время ожидания видеопотока. Переподключение..."
+                    );
+                }
+            }, 30000);
+
+            try {
+                sendWebRtcMessage({ type: "webrtc_signal_open", pcId });
+            } catch {
+                scheduleReconnect("Ожидание авторизации просмотра...");
             }
-
-            signalSocket = new WebSocket(nextSignallingUrl);
-
-            signalSocket.onopen = () => {
-                setVideoStatus("signalling_connected");
-            };
-
-            signalSocket.onmessage = async (message) => {
-                try {
-                    const data = JSON.parse(message.data) as SignalMessage;
-                    await handleSignalMessage(data);
-                } catch (e) {
-                    console.error("Signalling parse/handle error:", e, message.data);
-                    scheduleReconnect("Ошибка обработки GStreamer signalling");
-                }
-            };
-
-            signalSocket.onerror = () => {
-                scheduleReconnect("Ожидание GStreamer signalling...");
-            };
-
-            signalSocket.onclose = () => {
-                if (!disposed) {
-                    scheduleReconnect("Ожидание GStreamer signalling...");
-                }
-            };
         }
 
         connectVideo();
@@ -677,22 +737,4 @@ export function useGStreamerWebRtc({
         fps,
         latencyMs,
     };
-}
-
-function buildSignallingUrl(rawWebrtcUrl: string): string {
-    const fixedUrl = fixLocalhostUrl(rawWebrtcUrl);
-    const url = new URL(fixedUrl);
-    const protocol = url.protocol === "https:" ? "wss:" : "ws:";
-
-    return `${protocol}//${url.hostname}:8443`;
-}
-
-function fixLocalhostUrl(rawUrl: string): string {
-    const url = new URL(rawUrl);
-
-    if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
-        url.hostname = window.location.hostname;
-    }
-
-    return url.toString();
 }
