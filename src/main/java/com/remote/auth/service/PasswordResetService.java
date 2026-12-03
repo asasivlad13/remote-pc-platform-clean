@@ -10,7 +10,6 @@ import com.remote.auth.repository.PasswordResetTokenRepository;
 import com.remote.core.model.AccountStatus;
 import com.remote.core.model.User;
 import com.remote.core.repository.UserRepository;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -41,7 +40,7 @@ public class PasswordResetService {
     private final PasswordPolicyService passwordPolicyService;
     private final AuthSessionSecurityService authSessionSecurityService;
 
-    private final boolean exposeResetToken;
+    private final AuthMailService authMailService;
 
     private final BCryptPasswordEncoder encoder =
             new BCryptPasswordEncoder();
@@ -52,8 +51,7 @@ public class PasswordResetService {
             SecureTokenService secureTokenService,
             PasswordPolicyService passwordPolicyService,
             AuthSessionSecurityService authSessionSecurityService,
-            @Value("${auth.dev.expose-reset-token:false}")
-            boolean exposeResetToken
+            AuthMailService authMailService
     ) {
         this.userRepository =
                 userRepository;
@@ -70,8 +68,7 @@ public class PasswordResetService {
         this.authSessionSecurityService =
                 authSessionSecurityService;
 
-        this.exposeResetToken =
-                exposeResetToken;
+        this.authMailService = authMailService;
     }
 
     @Transactional
@@ -83,13 +80,7 @@ public class PasswordResetService {
                         request.email()
                 );
 
-        /*
-         * Генерируем token в любом случае.
-         *
-         * Даже для несуществующего аккаунта dev-ответ
-         * имеет одинаковую форму и не раскрывает наличие email.
-         */
-        String rawToken =
+String rawToken =
                 secureTokenService
                         .generateToken();
 
@@ -134,13 +125,22 @@ public class PasswordResetService {
             tokenRepository.save(
                     token
             );
+
+            try {
+                authMailService.sendPasswordResetEmail(
+                        email,
+                        rawToken
+                );
+            } catch (ResponseStatusException e) {
+                org.springframework.transaction.interceptor.TransactionAspectSupport
+                        .currentTransactionStatus()
+                        .setRollbackOnly();
+            }
         }
 
         return new ForgotPasswordResponse(
                 FORGOT_PASSWORD_MESSAGE,
-                exposeResetToken
-                        ? rawToken
-                        : null
+                null
         );
     }
 

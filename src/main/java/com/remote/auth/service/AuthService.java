@@ -30,6 +30,7 @@ public class AuthService {
     private final JwtUtil jwtUtil;
     private final LoginAttemptService loginAttemptService;
     private final EmailVerificationService emailVerificationService;
+    private final AuthMailService authMailService;
     private final PasswordPolicyService passwordPolicyService;
     private final AuthSessionSecurityService authSessionSecurityService;
 
@@ -41,6 +42,7 @@ public class AuthService {
             JwtUtil jwtUtil,
             LoginAttemptService loginAttemptService,
             EmailVerificationService emailVerificationService,
+            AuthMailService authMailService,
             PasswordPolicyService passwordPolicyService,
             AuthSessionSecurityService authSessionSecurityService
     ) {
@@ -55,6 +57,8 @@ public class AuthService {
 
         this.emailVerificationService =
                 emailVerificationService;
+
+        this.authMailService = authMailService;
 
         this.passwordPolicyService =
                 passwordPolicyService;
@@ -143,9 +147,14 @@ public class AuthService {
                                 savedUser
                         );
 
+        authMailService.sendVerificationEmail(
+                email,
+                verificationToken
+        );
+
         return new RegisterResponse(
                 "User registered successfully. Email verification required.",
-                verificationToken
+                null
         );
     }
 

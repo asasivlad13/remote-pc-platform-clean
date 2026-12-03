@@ -50,18 +50,18 @@ export function RegisterPage() {
         try {
             setLoading(true);
 
-            const response = await registerRequest({
+            await registerRequest({
                 email: normalizedEmail,
                 displayName: normalizedDisplayName,
                 password,
                 confirmPassword,
             });
 
-            setVerificationToken(response.verificationToken);
+            setVerificationToken("");
             setRegistrationCompleted(true);
 
             setSuccess(
-                "Аккаунт создан. Теперь подтвердите email."
+                "Аккаунт создан. Введите токен подтверждения из электронного письма."
             );
         } catch {
             setError(
