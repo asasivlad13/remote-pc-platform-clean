@@ -5,7 +5,6 @@ import type {
     AuthRequest,
     AuthTokenResponse,
     RegisterRequest,
-    RegisterResponse,
     VerifyEmailRequest,
 } from "./authTypes";
 
@@ -35,8 +34,8 @@ export async function loginRequest(
 
 export async function registerRequest(
     payload: RegisterRequest
-): Promise<RegisterResponse> {
-    const response = await apiClient.post<RegisterResponse>(
+): Promise<AuthMessageResponse> {
+    const response = await apiClient.post<AuthMessageResponse>(
         "/auth/register",
         payload
     );
@@ -49,6 +48,43 @@ export async function verifyEmailRequest(
 ): Promise<AuthMessageResponse> {
     const response = await apiClient.post<AuthMessageResponse>(
         "/auth/verify-email",
+        payload
+    );
+
+    return response.data;
+}
+
+export async function resendVerificationRequest(
+    payload: { email: string }
+): Promise<AuthMessageResponse> {
+    const response = await apiClient.post<AuthMessageResponse>(
+        "/auth/resend-verification",
+        payload
+    );
+
+    return response.data;
+}
+
+export async function forgotPasswordRequest(
+    payload: { email: string }
+): Promise<AuthMessageResponse> {
+    const response = await apiClient.post<AuthMessageResponse>(
+        "/auth/forgot-password",
+        payload
+    );
+
+    return response.data;
+}
+
+export async function resetPasswordRequest(
+    payload: {
+        token: string;
+        newPassword: string;
+        confirmPassword: string;
+    }
+): Promise<AuthMessageResponse> {
+    const response = await apiClient.post<AuthMessageResponse>(
+        "/auth/reset-password",
         payload
     );
 

@@ -1,12 +1,16 @@
 package com.remote.websocket.client.service;
 
+import com.remote.auth.event.UserAuthenticationRevokedEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
+
+import java.io.IOException;
 
 /** Revokes authorized student watches only after their education session commits as finished. */
 @Slf4j
@@ -25,6 +29,37 @@ public class ActiveWatchRevocationService {
         this.viewerRegistry = viewerRegistry;
         this.clientSessionService = clientSessionService;
         this.webRtcSignallingService = webRtcSignallingService;
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onUserAuthenticationRevoked(
+            UserAuthenticationRevokedEvent event
+    ) {
+        var viewers = clientSessionService.revokeUserViewers(
+                event.email(),
+                viewerRegistry,
+                webRtcSignallingService::closeForViewer
+        );
+
+        for (WebSocketSession viewer : viewers) {
+            try {
+                if (viewer.isOpen()) {
+                    viewer.close(CloseStatus.POLICY_VIOLATION);
+                }
+            } catch (IOException | RuntimeException ex) {
+                log.warn(
+                        "Unable to close revoked WebSocket: sessionId={}",
+                        viewer.getId(),
+                        ex
+                );
+            }
+        }
+
+        log.info(
+                "User authentication revocation finished: revokedViewers={}",
+                viewers.size()
+        );
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)

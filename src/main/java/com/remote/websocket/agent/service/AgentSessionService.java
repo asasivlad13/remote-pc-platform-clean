@@ -2,7 +2,6 @@ package com.remote.websocket.agent.service;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import com.remote.core.model.User;
 import com.remote.pc.model.Pc;
 import com.remote.pc.model.PcConnectionStatus;
 import com.remote.pc.repository.PcRepository;
@@ -10,16 +9,24 @@ import com.remote.websocket.common.WebSocketMessageSender;
 import com.remote.websocket.client.service.VideoStreamControlService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Slf4j
 @Service
 public class AgentSessionService {
+
+    private static final String OWNER_EMAIL_ATTRIBUTE = "agentOwnerEmail";
 
     private static final int MAX_MAC_ADDRESS_LENGTH =
             50;
@@ -37,23 +44,21 @@ public class AgentSessionService {
             50;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final AgentAuthenticationService agentAuthenticationService;
     private final AgentPcRegistrationService agentPcRegistrationService;
     private final PcRepository pcRepository;
     private final AgentSessionRegistry agentSessionRegistry;
+    private final TransactionTemplate revocationTransaction;
     private final WebSocketMessageSender webSocketMessageSender;
     private final VideoStreamControlService videoStreamControlService;
 
     public AgentSessionService(
-            AgentAuthenticationService agentAuthenticationService,
             AgentPcRegistrationService agentPcRegistrationService,
             PcRepository pcRepository,
             AgentSessionRegistry agentSessionRegistry,
             WebSocketMessageSender webSocketMessageSender,
-            VideoStreamControlService videoStreamControlService
+            VideoStreamControlService videoStreamControlService,
+            PlatformTransactionManager transactionManager
     ) {
-        this.agentAuthenticationService =
-                agentAuthenticationService;
 
         this.agentPcRegistrationService =
                 agentPcRegistrationService;
@@ -69,9 +74,16 @@ public class AgentSessionService {
 
         this.videoStreamControlService =
                 videoStreamControlService;
+
+        this.revocationTransaction =
+                new TransactionTemplate(transactionManager);
+
+        this.revocationTransaction.setPropagationBehavior(
+                TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        );
     }
 
-    public void register(
+    public synchronized void register(
             WebSocketSession session,
             JsonNode json
     ) throws IOException {
@@ -218,35 +230,6 @@ public class AgentSessionService {
             return;
         }
 
-        /*
-         * Все структурные поля registration-message
-         * проверены до security-auth.
-         *
-         * Благодаря этому malformed registration
-         * не обновляет last_used_at device credential.
-         */
-        AgentAuthenticationService.AuthenticatedAgent
-                authenticatedAgent =
-                agentAuthenticationService
-                        .authenticate(
-                                json,
-                                installationId
-                        )
-                        .orElse(null);
-
-        if (authenticatedAgent == null) {
-            rejectRegistration(
-                    session,
-                    "Invalid agent credentials"
-            );
-            return;
-        }
-
-        User user =
-                authenticatedAgent.user();
-
-        String email =
-                user.getEmail();
 
         Integer screenWidth =
                 null;
@@ -318,7 +301,7 @@ public class AgentSessionService {
                 registrationResult =
                 agentPcRegistrationService
                         .register(
-                                authenticatedAgent,
+                                json,
                                 new AgentPcRegistrationService
                                         .RegistrationData(
                                         installationId,
@@ -356,6 +339,11 @@ public class AgentSessionService {
          * Только теперь публикуем WebSocket-session
          * и сообщаем агенту, что регистрация завершена.
          */
+        session.getAttributes().put(
+                OWNER_EMAIL_ATTRIBUTE,
+                registrationResult.email()
+        );
+
         agentSessionRegistry.register(
                 pcId,
                 session
@@ -384,12 +372,12 @@ public class AgentSessionService {
                 installationId,
                 agentVersion,
                 protocolVersion,
-                email,
-                authenticatedAgent.authMode()
+                registrationResult.email(),
+                registrationResult.authMode()
         );
     }
 
-    public void handleHeartbeat(
+    public synchronized void handleHeartbeat(
             WebSocketSession session
     ) {
         Long pcId =
@@ -437,7 +425,7 @@ public class AgentSessionService {
         );
     }
 
-    public void closeSession(
+    public synchronized void closeSession(
             WebSocketSession session
     ) {
         Long pcId =
@@ -445,6 +433,8 @@ public class AgentSessionService {
                         .getPcIdBySession(
                                 session
                         );
+
+        agentSessionRegistry.removeBySession(session);
 
         if (pcId != null) {
             Pc pc =
@@ -475,10 +465,68 @@ public class AgentSessionService {
             }
         }
 
-        agentSessionRegistry
-                .removeBySession(
-                        session
+
+    }
+
+    public void revokeAgents(String email, Long pcId) {
+        List<WebSocketSession> revokedSessions = new ArrayList<>();
+
+        synchronized (this) {
+            for (WebSocketSession session : agentSessionRegistry.snapshot()) {
+                boolean matchesUser = email != null
+                        && email.equals(
+                                session.getAttributes().get(OWNER_EMAIL_ATTRIBUTE)
+                        );
+
+                boolean matchesDevice = pcId != null
+                        && pcId.equals(
+                                agentSessionRegistry.getPcIdBySession(session)
+                        );
+
+                if (!matchesUser && !matchesDevice) {
+                    continue;
+                }
+
+                revokedSessions.add(session);
+
+                try {
+                    revocationTransaction.executeWithoutResult(
+                            status -> closeSession(session)
+                    );
+                } catch (RuntimeException ex) {
+                    log.error(
+                            "Unable to update revoked agent status: sessionId={}",
+                            session.getId(),
+                            ex
+                    );
+                } finally {
+                    agentSessionRegistry.removeBySession(session);
+                }
+            }
+        }
+
+        for (WebSocketSession session : revokedSessions) {
+            try {
+                if (session.isOpen()) {
+                    session.close(
+                            CloseStatus.POLICY_VIOLATION.withReason(
+                                    "Authentication revoked"
+                            )
+                    );
+                }
+            } catch (IOException | RuntimeException ex) {
+                log.warn(
+                        "Unable to close revoked agent: sessionId={}",
+                        session.getId(),
+                        ex
                 );
+            }
+        }
+
+        log.info(
+                "Agent authentication revocation finished: revokedAgents={}",
+                revokedSessions.size()
+        );
     }
 
     private boolean hasRequiredText(

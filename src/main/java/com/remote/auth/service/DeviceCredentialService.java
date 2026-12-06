@@ -4,10 +4,12 @@ import com.remote.auth.model.DeviceCredential;
 import com.remote.auth.model.DeviceCredentialRevokeReason;
 import com.remote.auth.repository.DeviceCredentialRepository;
 import com.remote.core.model.User;
+import com.remote.core.repository.UserRepository;
 import com.remote.pc.model.Pc;
 import com.remote.pc.repository.PcRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -25,11 +27,13 @@ public class DeviceCredentialService {
 
     private final DeviceCredentialRepository credentialRepository;
     private final PcRepository pcRepository;
+    private final UserRepository userRepository;
     private final SecureTokenService secureTokenService;
 
     public DeviceCredentialService(
             DeviceCredentialRepository credentialRepository,
             PcRepository pcRepository,
+            UserRepository userRepository,
             SecureTokenService secureTokenService
     ) {
         this.credentialRepository =
@@ -37,6 +41,9 @@ public class DeviceCredentialService {
 
         this.pcRepository =
                 pcRepository;
+
+        this.userRepository =
+                userRepository;
 
         this.secureTokenService =
                 secureTokenService;
@@ -64,15 +71,26 @@ public class DeviceCredentialService {
                         ownerUserId
                 );
 
-        if (credentialRepository
-                .findByPcId(
-                        pc.getId()
-                )
-                .isPresent()) {
+        DeviceCredential existingCredential =
+                credentialRepository
+                        .findByPcIdForUpdate(
+                                pc.getId()
+                        )
+                        .orElse(null);
 
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Device credential already exists"
+        if (existingCredential != null) {
+            if (existingCredential.getRevokedAt() == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Device credential already exists"
+                );
+            }
+
+            existingCredential.setRevokedAt(null);
+            existingCredential.setRevocationReason(null);
+
+            return replaceCredential(
+                    existingCredential
             );
         }
 
@@ -137,16 +155,34 @@ public class DeviceCredentialService {
             return Optional.empty();
         }
 
-        Pc pc =
-                pcRepository
-                        .findByInstallationId(
-                                installationId
-                        )
-                        .orElse(null);
+        Long ownerId = pcRepository
+                .findUserIdByInstallationId(installationId)
+                .orElse(null);
+
+        if (ownerId == null) {
+            return Optional.empty();
+        }
+
+        User owner = userRepository
+                .findByIdForUpdate(ownerId)
+                .orElse(null);
+
+        if (owner == null
+                || owner.getEmail() == null
+                || !owner.isEnabled()
+                || !owner.isAccountNonLocked()
+                || !owner.isAccountNonExpired()
+                || !owner.isCredentialsNonExpired()) {
+            return Optional.empty();
+        }
+
+        Pc pc = pcRepository
+                .findByInstallationIdForUpdate(installationId)
+                .orElse(null);
 
         if (pc == null
-                || pc.getId() == null) {
-
+                || pc.getUser() == null
+                || !ownerId.equals(pc.getUser().getId())) {
             return Optional.empty();
         }
 
@@ -170,23 +206,6 @@ public class DeviceCredentialService {
             return Optional.empty();
         }
 
-        User owner =
-                pc.getUser();
-
-        /*
-         * Device credential не должен обходить
-         * состояние пользовательского аккаунта.
-         */
-        if (owner == null
-                || owner.getId() == null
-                || owner.getEmail() == null
-                || !owner.isEnabled()
-                || !owner.isAccountNonLocked()
-                || !owner.isAccountNonExpired()
-                || !owner.isCredentialsNonExpired()) {
-
-            return Optional.empty();
-        }
 
         credential.setLastUsedAt(
                 Instant.now()
@@ -243,6 +262,14 @@ public class DeviceCredentialService {
             );
         }
 
+        return replaceCredential(
+                credential
+        );
+    }
+
+    private IssuedDeviceCredential replaceCredential(
+            DeviceCredential credential
+    ) {
         int nextVersion;
 
         try {
@@ -351,6 +378,18 @@ public class DeviceCredentialService {
 
         credentialRepository.save(
                 credential
+        );
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void revokeAllForUser(
+            Long userId,
+            Instant revokedAt
+    ) {
+        credentialRepository.revokeAllActiveForUser(
+                userId,
+                DeviceCredentialRevokeReason.SECURITY_REVOKE,
+                revokedAt
         );
     }
 

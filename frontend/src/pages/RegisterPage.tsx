@@ -1,33 +1,24 @@
+import { getAuthErrorMessage } from "../features/auth/authErrors";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { AuthCard } from "../shared/ui/AuthCard";
 import { Button } from "../shared/ui/Button";
 import { TextInput } from "../shared/ui/TextInput";
-import {
-    registerRequest,
-    verifyEmailRequest,
-} from "../features/auth/authApi";
+import { registerRequest } from "../features/auth/authApi";
 
 export function RegisterPage() {
-    const navigate = useNavigate();
-
     const [email, setEmail] = useState("");
     const [displayName, setDisplayName] = useState("");
     const [password, setPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
 
-    const [verificationToken, setVerificationToken] = useState("");
     const [registrationCompleted, setRegistrationCompleted] = useState(false);
-
     const [error, setError] = useState("");
-    const [success, setSuccess] = useState("");
     const [loading, setLoading] = useState(false);
 
     async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
-
         setError("");
-        setSuccess("");
 
         const normalizedEmail = email.trim().toLowerCase();
         const normalizedDisplayName = displayName.trim();
@@ -57,49 +48,16 @@ export function RegisterPage() {
                 confirmPassword,
             });
 
-            setVerificationToken("");
+            setEmail(normalizedEmail);
+            setPassword("");
+            setConfirmPassword("");
             setRegistrationCompleted(true);
-
-            setSuccess(
-                "Аккаунт создан. Введите токен подтверждения из электронного письма."
-            );
-        } catch {
+        } catch (requestError) {
             setError(
-                "Не удалось создать аккаунт. Проверьте данные или попробуйте другой email."
-            );
-        } finally {
-            setLoading(false);
-        }
-    }
-
-    async function handleVerifyEmail() {
-        setError("");
-        setSuccess("");
-
-        const token = verificationToken.trim();
-
-        if (!token) {
-            setError("Введите токен подтверждения");
-            return;
-        }
-
-        try {
-            setLoading(true);
-
-            await verifyEmailRequest({
-                token,
-            });
-
-            setSuccess(
-                "Email подтверждён. Сейчас откроется страница входа."
-            );
-
-            setTimeout(() => {
-                navigate("/login");
-            }, 1200);
-        } catch {
-            setError(
-                "Не удалось подтвердить email. Проверьте токен."
+                getAuthErrorMessage(
+                    requestError,
+                    "Не удалось создать аккаунт. Проверьте введённые данные."
+                )
             );
         } finally {
             setLoading(false);
@@ -108,16 +66,20 @@ export function RegisterPage() {
 
     return (
         <AuthCard
-            icon="📝"
-            title="Создание аккаунта"
-            subtitle="Зарегистрируйтесь для доступа к системе"
+            icon={registrationCompleted ? "✉️" : "📝"}
+            title={registrationCompleted ? "Проверьте почту" : "Создание аккаунта"}
+            subtitle={
+                registrationCompleted
+                    ? "Подтвердите адрес электронной почты"
+                    : "Зарегистрируйтесь для доступа к системе"
+            }
         >
             {!registrationCompleted ? (
                 <form onSubmit={handleSubmit} className="grid gap-4">
                     <TextInput
                         value={email}
                         onChange={(event) => setEmail(event.target.value)}
-                        placeholder="Email"
+                        placeholder="Электронная почта"
                         type="email"
                         autoComplete="email"
                     />
@@ -145,61 +107,68 @@ export function RegisterPage() {
                         autoComplete="new-password"
                     />
 
-                    <Button
-                        type="submit"
-                        disabled={loading}
-                        className="w-full"
-                    >
+                    <div className="text-sm text-white/50">
+                        Не менее 12 символов, включая заглавные и строчные буквы,
+                        цифры и специальные символы.
+                    </div>
+
+                    <Button type="submit" disabled={loading} className="w-full">
                         {loading ? "Создание..." : "Зарегистрироваться"}
                     </Button>
                 </form>
             ) : (
                 <div className="grid gap-4">
-                    <div className="text-sm text-white/60">
-                        Для локального тестирования backend вернул токен подтверждения.
-                        Проверьте его и подтвердите аккаунт.
+                    <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-4 text-sm text-emerald-200">
+                        Письмо подтверждения отправлено на адрес:
+                        <div className="mt-2 break-all font-bold">
+                            {email}
+                        </div>
                     </div>
 
-                    <TextInput
-                        value={verificationToken}
-                        onChange={(event) =>
-                            setVerificationToken(event.target.value)
-                        }
-                        placeholder="Токен подтверждения"
-                    />
+                    <div className="text-sm leading-relaxed text-white/60">
+                        Откройте письмо от RemoDesk, перейдите по ссылке
+                        и введите пароль аккаунта для подтверждения регистрации.
+                    </div>
 
-                    <Button
-                        type="button"
-                        disabled={loading}
-                        className="w-full"
-                        onClick={handleVerifyEmail}
+                    <div className="text-sm leading-relaxed text-white/50">
+                        Ссылка действительна в течение 30 минут.
+                        Если письмо не пришло, проверьте папку «Спам».
+                    </div>
+
+                    <Link
+                        to="/resend-verification"
+                        state={{ email }}
+                        className="text-center font-bold text-blue-300 hover:text-blue-200"
                     >
-                        {loading ? "Подтверждение..." : "Подтвердить email"}
-                    </Button>
+                        Отправить письмо повторно
+                    </Link>
+
+                    <Link
+                        to="/login"
+                        className="text-center font-bold text-blue-300 hover:text-blue-200"
+                    >
+                        Перейти ко входу
+                    </Link>
                 </div>
             )}
 
             {error && (
                 <div className="mt-4 rounded-2xl border border-red-400/35 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-                    ❌ {error}
+                    {error}
                 </div>
             )}
 
-            {success && (
-                <div className="mt-4 rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-                    ✅ {success}
+            {!registrationCompleted && (
+                <div className="mt-6 border-t border-white/10 pt-5 text-sm text-white/55">
+                    Уже есть аккаунт?{" "}
+                    <Link
+                        to="/login"
+                        className="font-bold text-blue-300 hover:text-blue-200"
+                    >
+                        Войти
+                    </Link>
                 </div>
             )}
-
-            <div className="mt-6 border-t border-white/10 pt-5 text-sm text-white/55">
-                Уже есть аккаунт?{" "}
-                <Link
-                    to="/login"
-                    className="font-bold text-blue-300 hover:text-blue-200"
-                >
-                    Войти
-                </Link>
-            </div>
         </AuthCard>
     );
 }

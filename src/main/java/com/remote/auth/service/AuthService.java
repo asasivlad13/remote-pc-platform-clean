@@ -5,7 +5,7 @@ import com.remote.auth.dto.AuthTokenResponse;
 import com.remote.auth.dto.ChangePasswordRequest;
 import com.remote.auth.dto.LoginRequest;
 import com.remote.auth.dto.RegisterRequest;
-import com.remote.auth.dto.RegisterResponse;
+import com.remote.auth.dto.ResendVerificationRequest;
 import com.remote.auth.dto.VerifyEmailRequest;
 import com.remote.auth.model.AuthSessionRevokeReason;
 import com.remote.auth.security.JwtUtil;
@@ -33,6 +33,7 @@ public class AuthService {
     private final AuthMailService authMailService;
     private final PasswordPolicyService passwordPolicyService;
     private final AuthSessionSecurityService authSessionSecurityService;
+    private final DeviceCredentialService deviceCredentialService;
 
     private final BCryptPasswordEncoder encoder =
             new BCryptPasswordEncoder();
@@ -44,6 +45,7 @@ public class AuthService {
             EmailVerificationService emailVerificationService,
             AuthMailService authMailService,
             PasswordPolicyService passwordPolicyService,
+            DeviceCredentialService deviceCredentialService,
             AuthSessionSecurityService authSessionSecurityService
     ) {
         this.userRepository =
@@ -65,10 +67,13 @@ public class AuthService {
 
         this.authSessionSecurityService =
                 authSessionSecurityService;
+
+        this.deviceCredentialService =
+                deviceCredentialService;
     }
 
     @Transactional
-    public RegisterResponse register(
+    public AuthMessageResponse register(
             RegisterRequest request,
             String ipAddress
     ) {
@@ -152,9 +157,20 @@ public class AuthService {
                 verificationToken
         );
 
-        return new RegisterResponse(
-                "User registered successfully. Email verification required.",
-                null
+        return new AuthMessageResponse(
+                "User registered successfully. Email verification required."
+        );
+    }
+
+    public AuthMessageResponse resendVerification(
+            ResendVerificationRequest request
+    ) {
+        emailVerificationService.resend(
+                normalizeEmail(request.email())
+        );
+
+        return new AuthMessageResponse(
+                "If email verification is required, a confirmation email has been requested."
         );
     }
 
@@ -163,7 +179,8 @@ public class AuthService {
             VerifyEmailRequest request
     ) {
         emailVerificationService.verify(
-                request.token()
+                request.token(),
+                request.password()
         );
 
         return new AuthMessageResponse(
@@ -186,7 +203,8 @@ public class AuthService {
 
         String token =
                 jwtUtil.generateToken(
-                        user.getEmail()
+                        user.getEmail(),
+                        user.getPasswordChangedAt()
                 );
 
         return new AuthTokenResponse(
@@ -304,6 +322,11 @@ public class AuthService {
                         AuthSessionRevokeReason.PASSWORD_CHANGED,
                         now
                 );
+
+        deviceCredentialService.revokeAllForUser(
+                user.getId(),
+                now
+        );
 
         userRepository.save(
                 user

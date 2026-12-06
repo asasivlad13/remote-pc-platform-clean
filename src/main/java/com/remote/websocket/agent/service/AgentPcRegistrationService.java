@@ -7,6 +7,7 @@ import com.remote.pc.repository.PcRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
 import java.util.Objects;
@@ -17,12 +18,14 @@ import java.util.UUID;
 public class AgentPcRegistrationService {
 
     private final PcRepository pcRepository;
+    private final AgentAuthenticationService agentAuthenticationService;
 
     public AgentPcRegistrationService(
-            PcRepository pcRepository
+            PcRepository pcRepository,
+            AgentAuthenticationService agentAuthenticationService
     ) {
-        this.pcRepository =
-                pcRepository;
+        this.pcRepository = pcRepository;
+        this.agentAuthenticationService = agentAuthenticationService;
     }
 
     /*
@@ -35,15 +38,20 @@ public class AgentPcRegistrationService {
      */
     @Transactional
     public RegistrationResult register(
-            AgentAuthenticationService.AuthenticatedAgent
-                    authenticatedAgent,
+            JsonNode json,
             RegistrationData registrationData
     ) {
-        if (authenticatedAgent == null
-                || registrationData == null) {
+        AgentAuthenticationService.AuthenticatedAgent authenticatedAgent =
+                agentAuthenticationService
+                        .authenticate(
+                                json,
+                                registrationData.installationId()
+                        )
+                        .orElse(null);
 
-            throw new IllegalArgumentException(
-                    "Authenticated agent and registration data are required"
+        if (authenticatedAgent == null) {
+            return RegistrationResult.rejected(
+                    "Invalid agent credentials"
             );
         }
 
@@ -303,7 +311,9 @@ public class AgentPcRegistrationService {
 
         return RegistrationResult.accepted(
                 savedPc.getId(),
-                savedPc.getName()
+                savedPc.getName(),
+                email,
+                authenticatedAgent.authMode()
         );
     }
 
@@ -328,12 +338,16 @@ public class AgentPcRegistrationService {
     public record RegistrationResult(
             Long pcId,
             String pcName,
-            String rejectionMessage
+            String rejectionMessage,
+            String email,
+            AgentAuthenticationService.AgentAuthMode authMode
     ) {
 
         public static RegistrationResult accepted(
                 Long pcId,
-                String pcName
+                String pcName,
+                String email,
+                AgentAuthenticationService.AgentAuthMode authMode
         ) {
             if (pcId == null) {
                 throw new IllegalArgumentException(
@@ -344,7 +358,9 @@ public class AgentPcRegistrationService {
             return new RegistrationResult(
                     pcId,
                     pcName,
-                    null
+                    null,
+                    email,
+                    authMode
             );
         }
 
@@ -362,7 +378,9 @@ public class AgentPcRegistrationService {
             return new RegistrationResult(
                     null,
                     null,
-                    message
+                    message,
+                    null,
+                    null
             );
         }
 

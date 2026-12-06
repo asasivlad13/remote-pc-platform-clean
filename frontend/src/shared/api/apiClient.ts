@@ -15,7 +15,7 @@ export const apiClient = axios.create({
 });
 
 function isPublicAuthRequest(url?: string): boolean {
-    return /^\/auth\/(?:session\/(?:login|refresh|logout)|login|register|verify-email|forgot-password|reset-password)(?:\?|$)/.test(url || "");
+    return /^\/auth\/(?:session\/(?:login|refresh|logout)|login|register|verify-email|resend-verification|forgot-password|reset-password)(?:\?|$)/.test(url || "");
 }
 
 apiClient.interceptors.request.use(async (config) => {

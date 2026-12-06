@@ -6,6 +6,8 @@ import com.remote.auth.service.DeviceCredentialService;
 import com.remote.core.model.User;
 import com.remote.core.repository.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -41,6 +43,7 @@ public class AgentAuthenticationService {
      *
      * На legacy JWT отката в таком случае нет.
      */
+    @Transactional(propagation = Propagation.MANDATORY)
     public Optional<AuthenticatedAgent> authenticate(
             JsonNode json,
             UUID installationId
@@ -173,12 +176,16 @@ public class AgentAuthenticationService {
             }
 
             return userRepository
-                    .findByEmail(
+                    .findByEmailForUpdate(
                             email
                     )
                     .filter(
                             this::canAuthenticateAgent
                     )
+                    .filter(user -> jwtUtil.matchesPasswordVersion(
+                            token,
+                            user.getPasswordChangedAt()
+                    ))
                     .map(
                             user ->
                                     new AuthenticatedAgent(

@@ -2,7 +2,6 @@ package com.remote.auth.service;
 
 import com.remote.auth.dto.AuthMessageResponse;
 import com.remote.auth.dto.ForgotPasswordRequest;
-import com.remote.auth.dto.ForgotPasswordResponse;
 import com.remote.auth.dto.ResetPasswordRequest;
 import com.remote.auth.model.AuthSessionRevokeReason;
 import com.remote.auth.model.PasswordResetToken;
@@ -28,6 +27,9 @@ public class PasswordResetService {
     private static final Duration TOKEN_LIFETIME =
             Duration.ofMinutes(30);
 
+    private static final Duration RESET_REQUEST_INTERVAL =
+            Duration.ofSeconds(60);
+
     private static final String FORGOT_PASSWORD_MESSAGE =
             "If an account with this email exists, password reset instructions have been issued.";
 
@@ -39,6 +41,7 @@ public class PasswordResetService {
     private final SecureTokenService secureTokenService;
     private final PasswordPolicyService passwordPolicyService;
     private final AuthSessionSecurityService authSessionSecurityService;
+    private final DeviceCredentialService deviceCredentialService;
 
     private final AuthMailService authMailService;
 
@@ -50,6 +53,7 @@ public class PasswordResetService {
             PasswordResetTokenRepository tokenRepository,
             SecureTokenService secureTokenService,
             PasswordPolicyService passwordPolicyService,
+            DeviceCredentialService deviceCredentialService,
             AuthSessionSecurityService authSessionSecurityService,
             AuthMailService authMailService
     ) {
@@ -68,11 +72,14 @@ public class PasswordResetService {
         this.authSessionSecurityService =
                 authSessionSecurityService;
 
+        this.deviceCredentialService =
+                deviceCredentialService;
+
         this.authMailService = authMailService;
     }
 
     @Transactional
-    public ForgotPasswordResponse requestReset(
+    public AuthMessageResponse requestReset(
             ForgotPasswordRequest request
     ) {
         String email =
@@ -92,7 +99,11 @@ String rawToken =
                         .orElse(null);
 
         if (user != null
-                && canResetPassword(user)) {
+                && canResetPassword(user)
+                && !tokenRepository.existsByUserAndCreatedAtAfter(
+                        user,
+                        Instant.now().minus(RESET_REQUEST_INTERVAL)
+                )) {
 
             Instant now =
                     Instant.now();
@@ -138,9 +149,8 @@ String rawToken =
             }
         }
 
-        return new ForgotPasswordResponse(
-                FORGOT_PASSWORD_MESSAGE,
-                null
+        return new AuthMessageResponse(
+                FORGOT_PASSWORD_MESSAGE
         );
     }
 
@@ -171,25 +181,14 @@ String rawToken =
          * Оно нужно, чтобы определить владельца token,
          * после чего сначала блокируется User.
          */
-        PasswordResetToken preview =
+        Long userId =
                 tokenRepository
-                        .findByTokenHash(
+                        .findUserIdByTokenHash(
                                 tokenHash
                         )
                         .orElseThrow(
                                 this::invalidToken
                         );
-
-        if (preview.getUser() == null
-                || preview.getUser()
-                .getId() == null) {
-
-            throw invalidToken();
-        }
-
-        Long userId =
-                preview.getUser()
-                        .getId();
 
         /*
          * Единый порядок блокировок security-flow:
@@ -283,6 +282,11 @@ String rawToken =
                         AuthSessionRevokeReason.PASSWORD_RESET,
                         now
                 );
+
+        deviceCredentialService.revokeAllForUser(
+                user.getId(),
+                now
+        );
 
         for (PasswordResetToken activeToken
                 : activeTokens) {

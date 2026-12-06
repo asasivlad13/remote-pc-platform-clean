@@ -1,14 +1,15 @@
 package com.remote.auth.repository;
 
 import com.remote.auth.model.AuthSession;
-import com.remote.core.model.User;
+import com.remote.auth.model.AuthSessionRevokeReason;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.util.List;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -33,8 +34,17 @@ public interface AuthSessionRepository
             @Param("sessionId") UUID sessionId
     );
 
-    List<AuthSession>
-    findByUserAndRevokedAtIsNullOrderByCreatedAtDesc(
-            User user
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            update AuthSession s
+            set s.revokedAt = :revokedAt,
+                s.revocationReason = :reason
+            where s.user.id = :userId
+              and s.revokedAt is null
+            """)
+    void revokeAllActiveForUser(
+            @Param("userId") Long userId,
+            @Param("reason") AuthSessionRevokeReason reason,
+            @Param("revokedAt") Instant revokedAt
     );
 }

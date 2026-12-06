@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.security.Key;
+import java.time.Instant;
 import java.util.Date;
 import java.util.UUID;
 
@@ -23,6 +24,9 @@ public class JwtUtil {
 
     private static final String TOKEN_TYPE_CLAIM =
             "token_type";
+
+    private static final String PASSWORD_VERSION_CLAIM =
+            "password_version";
 
     /*
      * Legacy lifetime.
@@ -53,13 +57,18 @@ public class JwtUtil {
      * Legacy JWT для старого frontend и агента.
      */
     public String generateToken(
-            String username
+            String username,
+            Instant passwordChangedAt
     ) {
         long now =
                 System.currentTimeMillis();
 
         return Jwts.builder()
                 .setSubject(username)
+                .claim(
+                        PASSWORD_VERSION_CLAIM,
+                        passwordChangedAt.toString()
+                )
                 .setIssuedAt(
                         new Date(now)
                 )
@@ -149,6 +158,29 @@ public class JwtUtil {
         return UUID.fromString(
                 sessionId
         );
+    }
+
+    public boolean matchesPasswordVersion(
+            String token,
+            Instant passwordChangedAt
+    ) {
+        if (passwordChangedAt == null) {
+            return false;
+        }
+
+        try {
+            String passwordVersion =
+                    getClaims(token).get(
+                            PASSWORD_VERSION_CLAIM,
+                            String.class
+                    );
+
+            return passwordChangedAt.toString()
+                    .equals(passwordVersion);
+
+        } catch (JwtException | IllegalArgumentException e) {
+            return false;
+        }
     }
 
     public boolean validateToken(

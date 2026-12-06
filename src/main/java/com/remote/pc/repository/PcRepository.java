@@ -22,6 +22,15 @@ public interface PcRepository
             User user
     );
 
+    @Query("""
+            select pc.user.id
+            from Pc pc
+            where pc.installationId = :installationId
+            """)
+    Optional<Long> findUserIdByInstallationId(
+            @Param("installationId") UUID installationId
+    );
+
     @EntityGraph(attributePaths = "user")
     Optional<Pc> findByInstallationId(
             UUID installationId

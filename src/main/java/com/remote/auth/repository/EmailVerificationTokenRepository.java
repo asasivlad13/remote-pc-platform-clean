@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -29,6 +30,20 @@ public interface EmailVerificationTokenRepository
             """)
     Optional<EmailVerificationToken> findByTokenHashForUpdate(
             @Param("tokenHash") String tokenHash
+    );
+
+    @Query("""
+            select token.user.id
+            from EmailVerificationToken token
+            where token.tokenHash = :tokenHash
+            """)
+    Optional<Long> findUserIdByTokenHash(
+            @Param("tokenHash") String tokenHash
+    );
+
+    boolean existsByUserAndCreatedAtAfter(
+            User user,
+            Instant createdAt
     );
 
     List<EmailVerificationToken>

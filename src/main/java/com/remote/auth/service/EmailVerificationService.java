@@ -5,29 +5,41 @@ import com.remote.auth.repository.EmailVerificationTokenRepository;
 import com.remote.core.model.AccountStatus;
 import com.remote.core.model.User;
 import com.remote.core.repository.UserRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
+@Slf4j
 @Service
 public class EmailVerificationService {
 
     private static final Duration TOKEN_LIFETIME =
             Duration.ofMinutes(30);
 
+    private static final Duration RESEND_INTERVAL = Duration.ofSeconds(60);
+
     private final EmailVerificationTokenRepository tokenRepository;
     private final UserRepository userRepository;
     private final SecureTokenService secureTokenService;
+    private final AuthMailService authMailService;
+
+    private final BCryptPasswordEncoder encoder =
+            new BCryptPasswordEncoder();
 
     public EmailVerificationService(
             EmailVerificationTokenRepository tokenRepository,
             UserRepository userRepository,
-            SecureTokenService secureTokenService
+            SecureTokenService secureTokenService,
+            AuthMailService authMailService
     ) {
         this.tokenRepository =
                 tokenRepository;
@@ -37,6 +49,8 @@ public class EmailVerificationService {
 
         this.secureTokenService =
                 secureTokenService;
+
+        this.authMailService = authMailService;
     }
 
     @Transactional
@@ -95,8 +109,38 @@ public class EmailVerificationService {
     }
 
     @Transactional
+    public void resend(String email) {
+        User user = userRepository
+                .findByEmailForUpdate(email)
+                .orElse(null);
+
+        if (user == null
+                || user.getStatus() != AccountStatus.EMAIL_NOT_VERIFIED) {
+            return;
+        }
+
+        Instant cutoff = Instant.now().minus(RESEND_INTERVAL);
+
+        if (tokenRepository.existsByUserAndCreatedAtAfter(user, cutoff)) {
+            return;
+        }
+
+        String token = createToken(user);
+
+        try {
+            authMailService.sendVerificationEmail(email, token);
+        } catch (ResponseStatusException e) {
+            TransactionAspectSupport.currentTransactionStatus()
+                    .setRollbackOnly();
+
+            log.warn("Verification email delivery failed");
+        }
+    }
+
+    @Transactional
     public void verify(
-            String rawToken
+            String rawToken,
+            String password
     ) {
         if (rawToken == null
                 || rawToken.isBlank()) {
@@ -112,6 +156,20 @@ public class EmailVerificationService {
                         .hashToken(
                                 rawToken.strip()
                         );
+
+        Long userId = tokenRepository
+                .findUserIdByTokenHash(tokenHash)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Invalid verification token"
+                ));
+
+        User user = userRepository
+                .findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Invalid verification token"
+                ));
 
         EmailVerificationToken token =
                 tokenRepository
@@ -152,25 +210,20 @@ public class EmailVerificationService {
             );
         }
 
-        User user =
-                token.getUser();
 
-        if (user == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Verification token has no user"
-            );
-        }
-
-        if (user.getStatus()
-                == AccountStatus.BLOCKED
-
-                || user.getStatus()
-                == AccountStatus.DISABLED) {
+        if (user.getStatus() != AccountStatus.EMAIL_NOT_VERIFIED) {
 
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
                     "Account cannot be activated"
+            );
+        }
+
+        if (password.getBytes(StandardCharsets.UTF_8).length > 72
+                || !encoder.matches(password, user.getPassword())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid verification password"
             );
         }
 

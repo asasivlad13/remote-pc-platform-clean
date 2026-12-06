@@ -1,15 +1,17 @@
 package com.remote.auth.service;
 
+import com.remote.auth.event.UserAuthenticationRevokedEvent;
 import com.remote.auth.model.AuthSession;
 import com.remote.auth.model.AuthSessionRevokeReason;
 import com.remote.auth.repository.AuthSessionRepository;
 import com.remote.auth.security.JwtUtil;
 import com.remote.core.model.User;
+import com.remote.core.repository.UserRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,16 +20,26 @@ public class AuthSessionSecurityService {
 
     private final AuthSessionRepository sessionRepository;
     private final JwtUtil jwtUtil;
+    private final UserRepository userRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public AuthSessionSecurityService(
             AuthSessionRepository sessionRepository,
-            JwtUtil jwtUtil
+            JwtUtil jwtUtil,
+            UserRepository userRepository,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.sessionRepository =
                 sessionRepository;
 
         this.jwtUtil =
                 jwtUtil;
+
+        this.userRepository =
+                userRepository;
+
+        this.eventPublisher =
+                eventPublisher;
     }
 
     /*
@@ -84,9 +96,14 @@ public class AuthSessionSecurityService {
          * Legacy JWT.
          */
         if (tokenType == null) {
-            return Optional.of(
-                    email
-            );
+            return userRepository
+                    .findByEmail(email)
+                    .filter(User::isEnabled)
+                    .filter(user -> jwtUtil.matchesPasswordVersion(
+                            token,
+                            user.getPasswordChangedAt()
+                    ))
+                    .map(User::getEmail);
         }
 
         /*
@@ -130,6 +147,7 @@ public class AuthSessionSecurityService {
                 session.getUser();
 
         if (sessionUser == null
+                || !sessionUser.isEnabled()
                 || sessionUser.getEmail() == null
                 || !email.equals(
                 sessionUser.getEmail()
@@ -167,26 +185,14 @@ public class AuthSessionSecurityService {
                         ? revokedAt
                         : Instant.now();
 
-        List<AuthSession> sessions =
-                sessionRepository
-                        .findByUserAndRevokedAtIsNullOrderByCreatedAtDesc(
-                                user
-                        );
+        sessionRepository.revokeAllActiveForUser(
+                user.getId(),
+                reason,
+                effectiveRevokedAt
+        );
 
-        for (AuthSession session : sessions) {
-            session.setRevokedAt(
-                    effectiveRevokedAt
-            );
-
-            session.setRevocationReason(
-                    reason
-            );
-        }
-
-        if (!sessions.isEmpty()) {
-            sessionRepository.saveAll(
-                    sessions
-            );
-        }
+        eventPublisher.publishEvent(
+                new UserAuthenticationRevokedEvent(user.getEmail())
+        );
     }
 }

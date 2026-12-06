@@ -73,20 +73,7 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
                 payload.length()
         );
 
-        if (log.isTraceEnabled()) {
-            if (payload.length() > 1000) {
-                log.trace(
-                        "Agent message payload preview: {}",
-                        payload.substring(0, 100)
-                );
 
-            } else {
-                log.trace(
-                        "Agent message payload: {}",
-                        payload
-                );
-            }
-        }
 
         JsonNode json =
                 objectMapper.readTree(payload);

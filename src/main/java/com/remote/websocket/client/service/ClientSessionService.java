@@ -17,7 +17,9 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -459,6 +461,65 @@ public class ClientSessionService {
         return revoked;
     }
 
+    public synchronized Set<WebSocketSession> revokeUserViewers(
+            String email,
+            ClientViewerRegistry viewerRegistry,
+            Consumer<WebSocketSession> closeSignalling
+    ) {
+        Set<WebSocketSession> revokedViewers = new HashSet<>();
+
+        for (Long pcId : Set.copyOf(sessionPcIds.values())) {
+            for (WebSocketSession viewer : viewerRegistry.getViewers(pcId)) {
+                if (!email.equals(sessionUsernames.get(viewer.getId()))) {
+                    continue;
+                }
+
+                sessionPcIds.remove(viewer.getId());
+                revokedViewers.add(viewer);
+
+                try {
+                    closeSignalling.accept(viewer);
+                } catch (RuntimeException ex) {
+                    log.warn(
+                            "Unable to close revoked user signalling: sessionId={}",
+                            viewer.getId(),
+                            ex
+                    );
+                }
+
+                try {
+                    closeSession(viewer);
+                } catch (RuntimeException ex) {
+                    log.error(
+                            "Unable to finalize revoked user session: sessionId={}",
+                            viewer.getId(),
+                            ex
+                    );
+                }
+
+                if (viewer.isOpen()) {
+                    try {
+                        webSocketMessageSender.send(
+                                viewer,
+                                new TextMessage(
+                                        "{\"type\":\"watch_revoked\","
+                                                + "\"message\":\"Требуется повторная авторизация\"}"
+                                )
+                        );
+                    } catch (IOException | RuntimeException ex) {
+                        log.debug(
+                                "Unable to notify revoked user: sessionId={}",
+                                viewer.getId(),
+                                ex
+                        );
+                    }
+                }
+            }
+        }
+
+        return Set.copyOf(revokedViewers);
+    }
+
     private RemoteSession createRemoteSession(
             Pc pc,
             User user,
@@ -553,4 +614,3 @@ public class ClientSessionService {
         ) / 10.0;
     }
 }
-

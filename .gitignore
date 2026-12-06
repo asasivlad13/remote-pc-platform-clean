@@ -28,3 +28,5 @@ application-secret.properties
 uploads/
 
 /config/application.properties
+
+*.p12

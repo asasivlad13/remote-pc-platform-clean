@@ -4,13 +4,13 @@ import com.remote.auth.dto.AuthMessageResponse;
 import com.remote.auth.dto.AuthTokenResponse;
 import com.remote.auth.dto.ChangePasswordRequest;
 import com.remote.auth.dto.ForgotPasswordRequest;
-import com.remote.auth.dto.ForgotPasswordResponse;
 import com.remote.auth.dto.LoginRequest;
 import com.remote.auth.dto.RegisterRequest;
-import com.remote.auth.dto.RegisterResponse;
+import com.remote.auth.dto.ResendVerificationRequest;
 import com.remote.auth.dto.ResetPasswordRequest;
 import com.remote.auth.dto.VerifyEmailRequest;
 import com.remote.auth.service.AuthService;
+import com.remote.auth.service.EmailRequestRateLimiter;
 import com.remote.auth.service.PasswordResetService;
 import com.remote.core.service.ClientIpService;
 import com.remote.core.service.CurrentUserService;
@@ -29,28 +29,45 @@ import java.util.List;
 public class AuthController {
 
     private final AuthService authService;
+    private final EmailRequestRateLimiter emailRequestRateLimiter;
     private final PasswordResetService passwordResetService;
     private final ClientIpService clientIpService;
     private final CurrentUserService currentUserService;
     private final HistoryService historyService;
 
     @PostMapping("/register")
-    public RegisterResponse register(
+    public AuthMessageResponse register(
             @Valid @RequestBody RegisterRequest request,
             HttpServletRequest httpRequest
     ) {
-        return authService.register(
-                request,
-                clientIpService.getClientIp(
-                        httpRequest
-                )
+        String ipAddress = clientIpService.getClientIp(httpRequest);
+
+        emailRequestRateLimiter.check(ipAddress);
+
+        return authService.register(request, ipAddress);
+    }
+
+    @PostMapping("/resend-verification")
+    public AuthMessageResponse resendVerification(
+            @Valid @RequestBody ResendVerificationRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        emailRequestRateLimiter.check(
+                clientIpService.getClientIp(httpRequest)
         );
+
+        return authService.resendVerification(request);
     }
 
     @PostMapping("/verify-email")
     public AuthMessageResponse verifyEmail(
-            @Valid @RequestBody VerifyEmailRequest request
+            @Valid @RequestBody VerifyEmailRequest request,
+            HttpServletRequest httpRequest
     ) {
+        emailRequestRateLimiter.check(
+                clientIpService.getClientIp(httpRequest)
+        );
+
         return authService.verifyEmail(
                 request
         );
@@ -70,13 +87,15 @@ public class AuthController {
     }
 
     @PostMapping("/forgot-password")
-    public ForgotPasswordResponse forgotPassword(
-            @Valid @RequestBody ForgotPasswordRequest request
+    public AuthMessageResponse forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest request,
+            HttpServletRequest httpRequest
     ) {
-        return passwordResetService
-                .requestReset(
-                        request
-                );
+        emailRequestRateLimiter.check(
+                clientIpService.getClientIp(httpRequest)
+        );
+
+        return passwordResetService.requestReset(request);
     }
 
     @PostMapping("/reset-password")

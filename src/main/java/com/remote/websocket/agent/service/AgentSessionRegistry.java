@@ -3,6 +3,7 @@ package com.remote.websocket.agent.service;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -49,6 +50,10 @@ public class AgentSessionRegistry {
                     session
             );
         }
+    }
+
+    public List<WebSocketSession> snapshot() {
+        return List.copyOf(sessionsByPcId.values());
     }
 
     public WebSocketSession getByPcId(

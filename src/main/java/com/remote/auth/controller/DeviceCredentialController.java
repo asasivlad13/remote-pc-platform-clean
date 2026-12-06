@@ -3,8 +3,6 @@ package com.remote.auth.controller;
 import com.remote.auth.dto.AuthMessageResponse;
 import com.remote.auth.dto.DeviceCredentialResponse;
 import com.remote.auth.service.DeviceCredentialManagementService;
-import com.remote.core.service.CurrentUserService;
-import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,69 +12,47 @@ import org.springframework.web.bind.annotation.*;
 public class DeviceCredentialController {
 
     private final DeviceCredentialManagementService managementService;
-    private final CurrentUserService currentUserService;
 
     @PostMapping("/{pcId}")
     public DeviceCredentialResponse issueCredential(
             @PathVariable Long pcId,
-            HttpServletRequest request
+            @RequestHeader(
+                    value = "Authorization",
+                    required = false
+            ) String authorization
     ) {
-        String email =
-                currentUserService
-                        .extractUsername(
-                                request
-                        );
-
-        return managementService
-                .issueCredential(
-                        pcId,
-                        email
-                );
+        return managementService.issueCredential(
+                pcId,
+                authorization
+        );
     }
 
-    /*
-     * Полностью заменяет текущий secret.
-     *
-     * Старый credential после успешной rotation
-     * больше не проходит device-auth.
-     */
     @PostMapping("/{pcId}/rotate")
     public DeviceCredentialResponse rotateCredential(
             @PathVariable Long pcId,
-            HttpServletRequest request
+            @RequestHeader(
+                    value = "Authorization",
+                    required = false
+            ) String authorization
     ) {
-        String email =
-                currentUserService
-                        .extractUsername(
-                                request
-                        );
-
-        return managementService
-                .rotateCredential(
-                        pcId,
-                        email
-                );
+        return managementService.rotateCredential(
+                pcId,
+                authorization
+        );
     }
 
-    /*
-     * Пользователь вручную отзывает credential.
-     */
     @DeleteMapping("/{pcId}")
     public AuthMessageResponse revokeCredential(
             @PathVariable Long pcId,
-            HttpServletRequest request
+            @RequestHeader(
+                    value = "Authorization",
+                    required = false
+            ) String authorization
     ) {
-        String email =
-                currentUserService
-                        .extractUsername(
-                                request
-                        );
-
-        managementService
-                .revokeCredential(
-                        pcId,
-                        email
-                );
+        managementService.revokeCredential(
+                pcId,
+                authorization
+        );
 
         return new AuthMessageResponse(
                 "Device credential revoked successfully"

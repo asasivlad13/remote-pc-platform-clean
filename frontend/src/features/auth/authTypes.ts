@@ -13,6 +13,7 @@ export type RegisterRequest = {
 
 export type VerifyEmailRequest = {
     token: string;
+    password: string;
 };
 
 export type AuthTokenResponse = {
@@ -21,9 +22,4 @@ export type AuthTokenResponse = {
 
 export type AuthMessageResponse = {
     message: string;
-};
-
-export type RegisterResponse = {
-    message: string;
-    verificationToken: string | null;
 };
