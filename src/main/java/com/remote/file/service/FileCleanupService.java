@@ -18,19 +18,24 @@ public class FileCleanupService {
 
     private final Path storageDir;
     private final Duration maxAge;
+    private final FileStorageService fileStorageService;
 
     public FileCleanupService(
             @Value("${remote.files.storage-dir:uploads/remote-files}") String storageDir,
-            @Value("${remote.files.max-age-hours:24}") long maxAgeHours
+            @Value("${remote.files.max-age-hours:24}") long maxAgeHours,
+            FileStorageService fileStorageService
     ) throws IOException {
         this.storageDir = Path.of(storageDir).toAbsolutePath().normalize();
         this.maxAge = Duration.ofHours(maxAgeHours);
+        this.fileStorageService = fileStorageService;
 
         Files.createDirectories(this.storageDir);
     }
 
     @Scheduled(fixedDelayString = "${remote.files.cleanup-delay-ms:3600000}")
     public void cleanupOldFiles() {
+        fileStorageService.cleanupExpiredMetadata();
+
         try {
             if (!Files.exists(storageDir)) {
                 return;

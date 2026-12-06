@@ -20,10 +20,6 @@ public class StoredFileInfo {
     private long fileSize;
 
     @NotBlank
-    @Size(max = 1000)
-    private String downloadUrl;
-
-    @NotBlank
     private String encryptionKey;
 
     @NotBlank
@@ -39,13 +35,11 @@ public class StoredFileInfo {
     public StoredFileInfo(String fileId,
                           String fileName,
                           long fileSize,
-                          String downloadUrl,
                           String encryptionKey,
                           String iv) {
         this.fileId = fileId;
         this.fileName = fileName;
         this.fileSize = fileSize;
-        this.downloadUrl = downloadUrl;
         this.encryptionKey = encryptionKey;
         this.iv = iv;
         this.downloaded = false;
@@ -62,10 +56,6 @@ public class StoredFileInfo {
 
     public long getFileSize() {
         return fileSize;
-    }
-
-    public String getDownloadUrl() {
-        return downloadUrl;
     }
 
     public String getEncryptionKey() {

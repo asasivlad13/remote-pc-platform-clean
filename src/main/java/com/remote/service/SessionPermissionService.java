@@ -18,13 +18,9 @@ public class SessionPermissionService {
             ACTION_KEY_COMBO,
             ACTION_SOFT_SLEEP,
             ACTION_SOFT_WAKE,
-            ACTION_FILE_DOWNLOAD,
             ACTION_FILE_PAUSE,
             ACTION_FILE_RESUME,
-            ACTION_FILE_CANCEL,
-            ACTION_FILE_START,
-            ACTION_FILE_CHUNK,
-            ACTION_FILE_END
+            ACTION_FILE_CANCEL
     );
 
     public boolean isCommandAllowed(String profile, String action) {

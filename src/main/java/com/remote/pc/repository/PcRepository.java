@@ -18,6 +18,19 @@ import java.util.UUID;
 public interface PcRepository
         extends JpaRepository<Pc, Long> {
 
+    @Query("""
+            select u.id
+            from Pc p
+            join p.user u
+            where p.id = :pcId
+              and u.email = :email
+            """)
+    Optional<Long> findOwnerIdForFileUpload(
+            @Param("pcId") Long pcId,
+            @Param("email") String email
+    );
+
+
     List<Pc> findByUser(
             User user
     );

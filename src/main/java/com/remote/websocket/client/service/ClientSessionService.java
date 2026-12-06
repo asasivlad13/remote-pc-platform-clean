@@ -33,7 +33,6 @@ public class ClientSessionService {
     private final RemoteSessionRepository remoteSessionRepository;
     private final AgentWebSocketHandler agentWebSocketHandler;
     private final VideoStreamControlService videoStreamControlService;
-    private final LastFrameCache lastFrameCache;
     private final WebSocketMessageSender webSocketMessageSender;
     private final WatchAuthorizationService watchAuthorizationService;
 
@@ -66,7 +65,6 @@ public class ClientSessionService {
             RemoteSessionRepository remoteSessionRepository,
             @Lazy AgentWebSocketHandler agentWebSocketHandler,
             VideoStreamControlService videoStreamControlService,
-            LastFrameCache lastFrameCache,
             WebSocketMessageSender webSocketMessageSender,
             WatchAuthorizationService watchAuthorizationService
     ) {
@@ -81,9 +79,6 @@ public class ClientSessionService {
 
         this.videoStreamControlService =
                 videoStreamControlService;
-
-        this.lastFrameCache =
-                lastFrameCache;
 
         this.webSocketMessageSender =
                 webSocketMessageSender;
@@ -163,16 +158,6 @@ public class ClientSessionService {
                 new TextMessage("{\"type\":\"watch_accepted\",\"pcId\":" + pcId + "}")
         );
 
-        String lastFrame = lastFrameCache.get(pcId);
-        if (lastFrame != null) {
-            webSocketMessageSender.send(
-                    session,
-                    new TextMessage(
-                            "{\"type\":\"frame\",\"image\":\""
-                                    + lastFrame + "\"}"
-                    )
-            );
-        }
     }
 
     public void handleMetrics(

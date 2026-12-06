@@ -1,8 +1,8 @@
 package com.remote.file.service;
 
 import tools.jackson.databind.ObjectMapper;
+import com.remote.core.exception.BusinessException;
 import com.remote.file.dto.StoredFileInfo;
-import com.remote.pc.model.Pc;
 import com.remote.pc.repository.PcRepository;
 import com.remote.websocket.agent.AgentWebSocketHandler;
 import lombok.RequiredArgsConstructor;
@@ -36,16 +36,21 @@ public class FileTransferService {
 
     public StoredFileInfo uploadFile(Long pcId,
                                      MultipartFile file,
-                                     String baseUrl) throws IOException {
-        Pc pc = pcRepository.findById(pcId)
-                .orElseThrow(() -> new IllegalArgumentException("ПК не найден"));
-
-        if (pc.getUser() == null) {
-            throw new IllegalArgumentException("У ПК не найден владелец");
-        }
+                                     String email) throws IOException {
+        Long ownerId = pcRepository
+                .findOwnerIdForFileUpload(pcId, email)
+                .orElseThrow(() -> new BusinessException(
+                        HttpStatus.FORBIDDEN,
+                        "FILE_ACCESS_DENIED",
+                        "Передача файла этому компьютеру запрещена"
+                ));
 
         StoredFileInfo storedFileInfo =
-                fileStorageService.storeEncrypted(file, baseUrl);
+                fileStorageService.storeEncrypted(
+                        file,
+                        pcId,
+                        ownerId
+                );
 
         Map<String, Object> command = new HashMap<>();
         command.put("type", "command");
@@ -54,7 +59,6 @@ public class FileTransferService {
         command.put("fileId", storedFileInfo.getFileId());
         command.put("fileName", storedFileInfo.getFileName());
         command.put("fileSize", storedFileInfo.getFileSize());
-        command.put("downloadUrl", storedFileInfo.getDownloadUrl());
         command.put("encryptionKey", storedFileInfo.getEncryptionKey());
         command.put("iv", storedFileInfo.getIv());
 
@@ -74,21 +78,25 @@ public class FileTransferService {
         return storedFileInfo;
     }
 
-    public ResponseEntity<?> downloadFile(String fileId) {
+    public ResponseEntity<?> downloadFile(
+            String fileId,
+            Long pcId,
+            Long ownerId
+    ) {
         try {
-            StoredFileInfo info = fileStorageService.getInfo(fileId);
+            FileStorageService.EncryptedDownload download =
+                    fileStorageService.loadEncryptedAsResourceOnce(
+                            fileId,
+                            pcId,
+                            ownerId
+                    );
 
-            if (info == null) {
-                log.warn(
-                        "File download requested but file info was not found: fileId={}",
-                        fileId
-                );
-
+            if (download == null) {
                 return ResponseEntity.notFound().build();
             }
 
-            Resource resource =
-                    fileStorageService.loadEncryptedAsResourceOnce(fileId);
+            StoredFileInfo info = download.info();
+            Resource resource = download.resource();
 
             String encodedFileName = URLEncoder
                     .encode(

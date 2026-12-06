@@ -21,9 +21,6 @@ public final class ServerConstants {
     public static final String ACTION_FILE_PAUSE = "FILE_PAUSE";
     public static final String ACTION_FILE_RESUME = "FILE_RESUME";
     public static final String ACTION_FILE_CANCEL = "FILE_CANCEL";
-    public static final String ACTION_FILE_START = "FILE_START";
-    public static final String ACTION_FILE_CHUNK = "FILE_CHUNK";
-    public static final String ACTION_FILE_END = "FILE_END";
 
     public static final String ACTION_GAMEPAD_CONNECT = "GAMEPAD_CONNECT";
     public static final String ACTION_GAMEPAD_STATE = "GAMEPAD_STATE";

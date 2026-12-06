@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.net.MalformedURLException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,9 +22,24 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class FileStorageService {
 
+    private static final Duration DOWNLOAD_TTL = Duration.ofMinutes(15);
+
     private final Path storageDir;
     private final FileCryptoService fileCryptoService;
-    private final Map<String, StoredFileInfo> files = new ConcurrentHashMap<>();
+    private final Map<String, StoredFile> files = new ConcurrentHashMap<>();
+
+    private record StoredFile(
+            StoredFileInfo info,
+            Long pcId,
+            Long ownerId
+    ) {
+    }
+
+    public record EncryptedDownload(
+            StoredFileInfo info,
+            Resource resource
+    ) {
+    }
 
     public FileStorageService(
             @Value("${remote.files.storage-dir:uploads/remote-files}") String storageDir,
@@ -40,7 +57,8 @@ public class FileStorageService {
     }
 
     public StoredFileInfo storeEncrypted(MultipartFile file,
-                                         String publicBaseUrl) throws IOException {
+                                         Long pcId,
+                                         Long ownerId) throws IOException {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("File is empty");
         }
@@ -68,19 +86,15 @@ public class FileStorageService {
             );
         }
 
-        String downloadUrl =
-                publicBaseUrl + "/api/files/download/" + fileId;
-
         StoredFileInfo info = new StoredFileInfo(
                 fileId,
                 originalFileName,
                 file.getSize(),
-                downloadUrl,
                 cryptoData.encryptionKey(),
                 cryptoData.iv()
         );
 
-        files.put(fileId, info);
+        files.put(fileId, new StoredFile(info, pcId, ownerId));
 
         log.info(
                 "File encrypted and stored: fileId={}, originalFileName={}, storedPath={}, size={}",
@@ -93,15 +107,26 @@ public class FileStorageService {
         return info;
     }
 
-    public synchronized Resource loadEncryptedAsResourceOnce(String fileId) {
-        StoredFileInfo info = files.get(fileId);
+    public synchronized EncryptedDownload loadEncryptedAsResourceOnce(
+            String fileId,
+            Long pcId,
+            Long ownerId
+    ) {
+        StoredFile storedFile = files.get(fileId);
 
-        if (info == null) {
-            throw new IllegalArgumentException(
-                    "File not found by id: " + fileId
-            );
+        if (storedFile == null
+                || !storedFile.pcId().equals(pcId)
+                || !storedFile.ownerId().equals(ownerId)) {
+            return null;
         }
 
+        StoredFileInfo info = storedFile.info();
+
+        if (!Instant.now().isBefore(
+                info.getCreatedAt().plus(DOWNLOAD_TTL)
+        )) {
+            return null;
+        }
         if (info.isDownloaded()) {
             throw new IllegalStateException(
                     "Download link already used: " + fileId
@@ -132,7 +157,7 @@ public class FileStorageService {
                     info.getFileName()
             );
 
-            return new UrlResource(filePath.toUri());
+            return new EncryptedDownload(info, new UrlResource(filePath.toUri()));
 
         } catch (MalformedURLException e) {
             throw new IllegalArgumentException(
@@ -142,8 +167,14 @@ public class FileStorageService {
         }
     }
 
-    public StoredFileInfo getInfo(String fileId) {
-        return files.get(fileId);
+    public synchronized void cleanupExpiredMetadata() {
+        Instant now = Instant.now();
+
+        files.entrySet().removeIf(entry ->
+                !now.isBefore(
+                        entry.getValue().info().getCreatedAt().plus(DOWNLOAD_TTL)
+                )
+        );
     }
 
     private String sanitizeFileName(String fileName) {

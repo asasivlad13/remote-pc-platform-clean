@@ -327,26 +327,6 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
         );
     }
 
-    public void broadcastFrame(
-            Long pcId,
-            String base64Image
-    ) {
-        clientBroadcastService.broadcastFrame(
-                pcId,
-                base64Image
-        );
-    }
-
-    public void broadcastBinaryFrame(
-            Long pcId,
-            byte[] imageData
-    ) {
-        clientBroadcastService.broadcastBinaryFrame(
-                pcId,
-                imageData
-        );
-    }
-
     public void broadcastFileProgress(
             Long pcId,
             JsonNode progressJson

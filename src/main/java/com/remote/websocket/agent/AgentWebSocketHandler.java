@@ -9,7 +9,6 @@ import com.remote.websocket.client.service.WebRtcSignallingService;
 import com.remote.websocket.common.WebSocketMessageSender;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
-import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -153,80 +152,11 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
                     session
             );
 
-        } else if ("frame".equals(type)) {
-            handleFrame(
-                    session,
-                    json
-            );
-
         } else {
             log.debug(
                     "Unknown agent message type ignored: sessionId={}, type={}",
                     session.getId(),
                     type
-            );
-        }
-    }
-
-    @Override
-    protected void handleBinaryMessage(
-            WebSocketSession session,
-            BinaryMessage message
-    ) {
-        Long pcId =
-                agentSessionRegistry
-                        .getPcIdBySession(session);
-
-        if (pcId == null) {
-            log.warn(
-                    "Binary frame ignored because PC id was not found for session: sessionId={}",
-                    session.getId()
-            );
-            return;
-        }
-
-        byte[] imageData =
-                new byte[
-                        message.getPayload()
-                                .remaining()
-                        ];
-
-        message.getPayload()
-                .get(imageData);
-
-        webSocketClientHandler
-                .broadcastBinaryFrame(
-                        pcId,
-                        imageData
-                );
-
-        log.debug(
-                "Binary frame forwarded: pcId={}, sizeBytes={}",
-                pcId,
-                imageData.length
-        );
-    }
-
-    private void handleFrame(
-            WebSocketSession session,
-            JsonNode json
-    ) {
-        Long pcId =
-                agentSessionRegistry
-                        .getPcIdBySession(session);
-
-        if (pcId != null
-                && json.has("image")) {
-
-            String imageBase64 =
-                    json.get("image")
-                            .asString();
-
-            log.debug(
-                    "Text frame received from agent: sessionId={}, pcId={}, sizeChars={}",
-                    session.getId(),
-                    pcId,
-                    imageBase64.length()
             );
         }
     }
