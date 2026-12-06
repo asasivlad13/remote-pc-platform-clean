@@ -13,19 +13,24 @@ public class WebSocketConfig implements WebSocketConfigurer {
 
     private final AgentWebSocketHandler agentWebSocketHandler;
     private final WebSocketClientHandler webSocketClientHandler;
+    private final CorsConfig corsConfig;
 
-    public WebSocketConfig(AgentWebSocketHandler agentWebSocketHandler,
-                           WebSocketClientHandler webSocketClientHandler) {
+    public WebSocketConfig(
+            AgentWebSocketHandler agentWebSocketHandler,
+            WebSocketClientHandler webSocketClientHandler,
+            CorsConfig corsConfig
+    ) {
         this.agentWebSocketHandler = agentWebSocketHandler;
         this.webSocketClientHandler = webSocketClientHandler;
+        this.corsConfig = corsConfig;
     }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(agentWebSocketHandler, "/ws/agent")
-                .setAllowedOrigins("*");
+                .setAllowedOrigins(corsConfig.getAllowedOrigins());
 
         registry.addHandler(webSocketClientHandler, "/ws/client")
-                .setAllowedOrigins("*");
+                .setAllowedOrigins(corsConfig.getAllowedOrigins());
     }
 }

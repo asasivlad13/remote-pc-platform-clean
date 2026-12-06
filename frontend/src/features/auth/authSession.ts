@@ -61,6 +61,7 @@ export function refreshAccessToken(
         undefined,
         {
             withCredentials: true,
+            headers: { "X-RemoDesk-CSRF": "1" },
             timeout: 15000,
         },
     ).then((response) => {
@@ -135,6 +136,7 @@ export function logoutSession(): Promise<void> {
             undefined,
             {
                 withCredentials: true,
+                headers: { "X-RemoDesk-CSRF": "1" },
                 timeout: 15000,
             },
         );

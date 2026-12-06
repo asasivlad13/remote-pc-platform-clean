@@ -20,7 +20,7 @@ export async function loginRequest(
     const response = await apiClient.post<AuthSessionResponse>(
         "/auth/session/login",
         payload,
-        { withCredentials: true }
+        { withCredentials: true, headers: { "X-RemoDesk-CSRF": "1" } }
     );
 
     if (!response.data.token) {
