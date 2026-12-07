@@ -2,8 +2,6 @@ package com.remote.pc.service;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
-import com.remote.core.model.User;
-import com.remote.core.repository.UserRepository;
 import com.remote.pc.model.Pc;
 import com.remote.pc.model.PcPowerState;
 import com.remote.pc.repository.PcRepository;
@@ -22,18 +20,18 @@ import static com.remote.common.ServerConstants.ACTION_SOFT_WAKE;
 public class PcPowerService {
 
     private final PcRepository pcRepository;
-    private final UserRepository userRepository;
+    private final PcService pcService;
     private final AgentWebSocketHandler agentWebSocketHandler;
     private final ObjectMapper objectMapper;
 
     public PcPowerService(
             PcRepository pcRepository,
-            UserRepository userRepository,
+            PcService pcService,
             @Lazy AgentWebSocketHandler agentWebSocketHandler,
             ObjectMapper objectMapper
     ) {
         this.pcRepository = pcRepository;
-        this.userRepository = userRepository;
+        this.pcService = pcService;
         this.agentWebSocketHandler = agentWebSocketHandler;
         this.objectMapper = objectMapper;
     }
@@ -44,7 +42,7 @@ public class PcPowerService {
             String username
     ) {
         Pc pc =
-                findUserPc(
+                pcService.requireOwnedPc(
                         pcId,
                         username
                 );
@@ -72,7 +70,7 @@ public class PcPowerService {
             String username
     ) {
         Pc pc =
-                findUserPc(
+                pcService.requireOwnedPc(
                         pcId,
                         username
                 );
@@ -92,40 +90,6 @@ public class PcPowerService {
                 "message",
                 "ПК выведен из режима ожидания"
         );
-    }
-
-    private Pc findUserPc(
-            Long pcId,
-            String username
-    ) {
-        User user =
-                userRepository
-                        .findByUsername(username)
-                        .orElseThrow(
-                                () -> new IllegalArgumentException(
-                                        "Пользователь не найден"
-                                )
-                        );
-
-        Pc pc =
-                pcRepository.findById(pcId)
-                        .orElseThrow(
-                                () -> new IllegalArgumentException(
-                                        "ПК не найден"
-                                )
-                        );
-
-        if (pc.getUser() == null
-                || !pc.getUser()
-                .getId()
-                .equals(user.getId())) {
-
-            throw new IllegalArgumentException(
-                    "Доступ запрещён"
-            );
-        }
-
-        return pc;
     }
 
     private void sendPowerCommand(

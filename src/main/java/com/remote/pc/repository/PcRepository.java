@@ -31,6 +31,8 @@ public interface PcRepository
     );
 
 
+    Optional<Pc> findByIdAndUser_Email(Long id, String email);
+
     List<Pc> findByUser(
             User user
     );

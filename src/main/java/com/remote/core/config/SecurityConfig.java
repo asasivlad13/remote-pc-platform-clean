@@ -144,8 +144,24 @@ public class SecurityConfig {
                         ).authenticated()
 
                         .requestMatchers(
+                                HttpMethod.GET,
                                 "/pcs",
-                                "/pcs/**",
+                                "/pcs/*"
+                        ).authenticated()
+
+                        .requestMatchers(
+                                HttpMethod.HEAD,
+                                "/pcs",
+                                "/pcs/*"
+                        ).authenticated()
+
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/pcs/*/sleep",
+                                "/pcs/*/wake"
+                        ).authenticated()
+
+                        .requestMatchers(
                                 "/api/education/**",
                                 "/api/support/**"
                         ).authenticated()

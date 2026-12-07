@@ -1,6 +1,7 @@
 
 package com.remote.pc.service;
 
+import com.remote.auth.service.DeviceCredentialService;
 import com.remote.core.model.User;
 import com.remote.core.repository.UserRepository;
 import com.remote.pc.dto.PcDetailsResponse;
@@ -13,7 +14,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -21,13 +21,16 @@ public class PcService {
 
     private final PcRepository pcRepository;
     private final UserRepository userRepository;
+    private final DeviceCredentialService deviceCredentialService;
 
     public PcService(
             PcRepository pcRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            DeviceCredentialService deviceCredentialService
     ) {
         this.pcRepository = pcRepository;
         this.userRepository = userRepository;
+        this.deviceCredentialService = deviceCredentialService;
     }
 
     @Transactional(readOnly = true)
@@ -45,72 +48,31 @@ public class PcService {
             Long pcId,
             String username
     ) {
-        User user = findUser(username);
-        Pc pc = findOwnedPc(pcId, user);
+        Pc pc = requireOwnedPc(pcId, username);
 
         return toDetailsResponse(pc);
     }
 
     @Transactional
-    public PcResponseDto renamePc(
-            Long pcId,
-            String username,
-            String newName
-    ) {
-        User user = findUser(username);
-        Pc pc = findOwnedPc(pcId, user);
-
-        String normalizedName = normalizeName(newName);
-
-        pc.setName(normalizedName);
-
-        return toPcResponseDto(pcRepository.save(pc));
-    }
-
-    @Transactional
     public PcResponseDto renamePcForDevice(
-            Long pcId,
             UUID installationId,
-            Long userId,
+            String credential,
             String newName
     ) {
-        if (pcId == null
-                || installationId == null
-                || userId == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.UNAUTHORIZED,
-                    "Authenticated device information is required"
-            );
-        }
+        DeviceCredentialService.AuthenticatedDevice device =
+                deviceCredentialService.authenticate(
+                        installationId,
+                        credential
+                ).orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED,
+                        "Invalid device credential"
+                ));
 
-        Pc pc = pcRepository.findByIdForUpdate(pcId)
-                .orElseThrow(
-                        () -> new ResponseStatusException(
-                                HttpStatus.NOT_FOUND,
-                                "PC not found"
-                        )
-                );
-
-        if (!Objects.equals(
-                pc.getInstallationId(),
-                installationId
-        )) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Installation does not match the authenticated device"
-            );
-        }
-
-        if (pc.getUser() == null
-                || !Objects.equals(
-                pc.getUser().getId(),
-                userId
-        )) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "PC belongs to another user"
-            );
-        }
+        Pc pc = pcRepository.findById(device.pcId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "PC not found"
+                ));
 
         pc.setName(normalizeName(newName));
 
@@ -137,22 +99,12 @@ public class PcService {
         return normalizedName;
     }
 
-    private Pc findOwnedPc(Long pcId, User user) {
-        Pc pc = pcRepository.findById(pcId)
-                .orElseThrow(
-                        () -> new IllegalArgumentException(
-                                "ПК не найден"
-                        )
-                );
-
-        if (pc.getUser() == null
-                || !pc.getUser().getId().equals(user.getId())) {
-            throw new IllegalArgumentException(
-                    "Доступ запрещён"
-            );
-        }
-
-        return pc;
+    Pc requireOwnedPc(Long pcId, String username) {
+        return pcRepository.findByIdAndUser_Email(pcId, username)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "ПК не найден"
+                ));
     }
 
     private User findUser(String username) {
