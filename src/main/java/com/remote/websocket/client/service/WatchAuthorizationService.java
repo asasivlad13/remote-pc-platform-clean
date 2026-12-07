@@ -1,6 +1,5 @@
 package com.remote.websocket.client.service;
 
-import com.remote.auth.security.JwtUtil;
 import com.remote.auth.service.AuthSessionSecurityService;
 import com.remote.core.model.User;
 import com.remote.core.repository.UserRepository;
@@ -18,13 +17,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
+import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 @lombok.extern.slf4j.Slf4j
 @Service
 public class WatchAuthorizationService {
 
-    private final JwtUtil jwtUtil;
     private final AuthSessionSecurityService authSecurity;
     private final UserRepository userRepository;
     private final PcRepository pcRepository;
@@ -33,7 +33,6 @@ public class WatchAuthorizationService {
     private final SupportSessionRepository supportSessions;
 
     public WatchAuthorizationService(
-            JwtUtil jwtUtil,
             AuthSessionSecurityService authSecurity,
             UserRepository userRepository,
             PcRepository pcRepository,
@@ -41,7 +40,6 @@ public class WatchAuthorizationService {
             EducationSessionParticipantRepository participants,
             SupportSessionRepository supportSessions
     ) {
-        this.jwtUtil = jwtUtil;
         this.authSecurity = authSecurity;
         this.userRepository = userRepository;
         this.pcRepository = pcRepository;
@@ -71,23 +69,19 @@ public class WatchAuthorizationService {
             log.warn("Watch denied: reason=TOKEN_MISSING");
             return Optional.empty();
         }
-        try {
-            if (!jwtUtil.validateToken(token)
-                    || !JwtUtil.SESSION_ACCESS_TOKEN_TYPE.equals(jwtUtil.extractTokenType(token))) {
-                log.warn("Watch denied: reason=INVALID_TOKEN_OR_TOKEN_TYPE");
-                return Optional.empty();
-            }
-        } catch (IllegalArgumentException e) {
-            log.warn("Watch denied: reason=TOKEN_PARSE_ERROR");
-            return Optional.empty();
-        }
+        var validated = authSecurity.validateSessionAccess(token);
 
-        Optional<String> email = authSecurity.validateAndExtractEmail(token);
-        if (email.isEmpty()) {
+        if (validated.isEmpty()) {
             log.warn("Watch denied: reason=AUTH_SESSION_INVALID");
             return Optional.empty();
         }
-        Optional<User> userOptional = userRepository.findByEmail(email.get());
+
+        var authSession = validated.get();
+
+        Optional<User> userOptional = userRepository.findByEmail(
+                authSession.email()
+        );
+
         if (userOptional.isEmpty()) {
             log.warn("Watch denied: reason=USER_NOT_FOUND");
             return Optional.empty();
@@ -139,7 +133,15 @@ public class WatchAuthorizationService {
             }
         }
 
-        return Optional.of(new AuthorizedWatch(user, pc, profile, educationSessionId, supportSessionId));
+        return Optional.of(new AuthorizedWatch(
+                user,
+                pc,
+                profile,
+                educationSessionId,
+                supportSessionId,
+                authSession.sessionId(),
+                authSession.expiresAt()
+        ));
     }
 
     private boolean canViewPersonal(User user, Pc pc) {
@@ -192,6 +194,6 @@ public class WatchAuthorizationService {
         return result.isEmpty() ? null : result;
     }
 
-    public record AuthorizedWatch(User user, Pc pc, String profile, Long educationSessionId, Long supportSessionId) {
+    public record AuthorizedWatch(User user, Pc pc, String profile, Long educationSessionId, Long supportSessionId, UUID authSessionId, Instant expiresAt) {
     }
 }

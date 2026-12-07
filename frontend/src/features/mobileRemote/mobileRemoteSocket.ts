@@ -1,4 +1,4 @@
-import { getValidAccessToken } from "../auth/authSession";
+import { createWatchAuthorization, getValidAccessToken } from "../auth/authSession";
 import { useAuthStore } from "../auth/authStore";
 
 export type MobileRemoteSocketStatus =
@@ -30,6 +30,7 @@ function getBackendWebSocketUrl(): string {
 
 export function createMobileRemoteSocket(options: MobileRemoteSocketOptions) {
     const socket = new WebSocket(getBackendWebSocketUrl());
+    const authorization = createWatchAuthorization(socket);
 
     let authorized = false;
     let disposed = false;
@@ -42,6 +43,7 @@ export function createMobileRemoteSocket(options: MobileRemoteSocketOptions) {
 
         authorized = false;
         failed = true;
+        authorization.stop();
 
         options.onStatusChange?.("error");
         socket.close();
@@ -60,6 +62,8 @@ export function createMobileRemoteSocket(options: MobileRemoteSocketOptions) {
                 return;
             }
 
+            authorization.begin(token);
+
             socket.send(JSON.stringify({
                 type: "watch",
                 pcId: options.pcId,
@@ -76,6 +80,7 @@ export function createMobileRemoteSocket(options: MobileRemoteSocketOptions) {
     };
 
     socket.onclose = () => {
+        authorization.stop();
         authorized = false;
 
         if (!disposed && !failed) {
@@ -102,12 +107,22 @@ export function createMobileRemoteSocket(options: MobileRemoteSocketOptions) {
             const response = message as {
                 type?: string;
                 pcId?: number;
+                authExpiresAt?: number;
             };
 
             if (response.type === "watch_accepted" &&
                 response.pcId === options.pcId) {
+                if (!authorization.accept(response.authExpiresAt)) {
+                    fail();
+                    return;
+                }
+
                 authorized = true;
                 options.onStatusChange?.("connected");
+            }
+
+            if (response.type === "watch_auth_renewed") {
+                authorization.renewed(response.authExpiresAt);
             }
 
             if (response.type === "watch_denied" ||
@@ -148,6 +163,7 @@ export function createMobileRemoteSocket(options: MobileRemoteSocketOptions) {
 
         disposed = true;
         authorized = false;
+        authorization.stop();
 
         try {
             if (socket.readyState === WebSocket.OPEN) {

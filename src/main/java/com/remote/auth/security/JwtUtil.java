@@ -136,6 +136,11 @@ public class JwtUtil {
         );
     }
 
+    public Instant extractExpiresAt(String token) {
+        Date expiration = getClaims(token).getExpiration();
+        return expiration == null ? null : expiration.toInstant();
+    }
+
     public UUID extractSessionId(
             String token
     ) {

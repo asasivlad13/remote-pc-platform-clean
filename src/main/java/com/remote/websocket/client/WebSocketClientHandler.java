@@ -123,6 +123,44 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
             return;
         }
 
+        if ("watch_auth_renew".equals(type)) {
+            JsonNode tokenNode = json.get("token");
+
+            String token = tokenNode != null && tokenNode.isTextual()
+                    ? tokenNode.asString()
+                    : null;
+
+            var renewed = clientSessionService.renewAuthorization(
+                    session,
+                    token
+            );
+
+            if (renewed.isEmpty()) {
+                try {
+                    sendDenied(
+                            session,
+                            "watch_revoked",
+                            "Authorization renewal denied"
+                    );
+                } finally {
+                    session.close(CloseStatus.POLICY_VIOLATION);
+                }
+
+                return;
+            }
+
+            ObjectNode response = objectMapper.createObjectNode()
+                    .put("type", "watch_auth_renewed")
+                    .put("authExpiresAt", renewed.get().toEpochMilli());
+
+            webSocketMessageSender.send(
+                    session,
+                    new TextMessage(response.toString())
+            );
+
+            return;
+        }
+
         if ("metrics".equals(type)) {
             clientSessionService.handleMetrics(
                     session,
@@ -390,4 +428,3 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
         return sessionPermissionService.normalizeProfile(profile);
     }
 }
-

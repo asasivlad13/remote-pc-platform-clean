@@ -1,8 +1,10 @@
 package com.remote.websocket.client.service;
 
 import com.remote.auth.event.UserAuthenticationRevokedEvent;
+import com.remote.auth.event.AuthSessionRevokedEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
@@ -11,6 +13,7 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.io.IOException;
+import java.util.Set;
 
 /** Revokes authorized student watches only after their education session commits as finished. */
 @Slf4j
@@ -42,6 +45,49 @@ public class ActiveWatchRevocationService {
                 webRtcSignallingService::closeForViewer
         );
 
+        closeRevokedViewers(viewers);
+
+        log.info(
+                "User authentication revocation finished: revokedViewers={}",
+                viewers.size()
+        );
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onAuthSessionRevoked(AuthSessionRevokedEvent event) {
+        var viewers = clientSessionService.revokeAuthSessionViewers(
+                event.sessionId(),
+                viewerRegistry,
+                webRtcSignallingService::closeForViewer
+        );
+
+        closeRevokedViewers(viewers);
+
+        log.info(
+                "Auth session revocation finished: revokedViewers={}",
+                viewers.size()
+        );
+    }
+
+    @Scheduled(fixedDelay = 1000)
+    public void revokeExpiredAuthorizations() {
+        var viewers = clientSessionService.revokeExpiredViewers(
+                viewerRegistry,
+                webRtcSignallingService::closeForViewer
+        );
+
+        closeRevokedViewers(viewers);
+
+        if (!viewers.isEmpty()) {
+            log.info(
+                    "Expired WebSocket authorizations revoked: viewers={}",
+                    viewers.size()
+            );
+        }
+    }
+
+    private void closeRevokedViewers(Set<WebSocketSession> viewers) {
         for (WebSocketSession viewer : viewers) {
             try {
                 if (viewer.isOpen()) {
@@ -56,10 +102,6 @@ public class ActiveWatchRevocationService {
             }
         }
 
-        log.info(
-                "User authentication revocation finished: revokedViewers={}",
-                viewers.size()
-        );
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)

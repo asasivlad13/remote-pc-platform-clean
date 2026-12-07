@@ -115,49 +115,91 @@ public class AuthSessionSecurityService {
             return Optional.empty();
         }
 
-        UUID sessionId;
+        return validateSessionAccess(token, email)
+                .map(ValidatedSessionAccess::email);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<ValidatedSessionAccess> validateSessionAccess(String rawToken) {
+        if (rawToken == null || rawToken.isBlank()) {
+            return Optional.empty();
+        }
+
+        String token = rawToken.strip();
+        String email;
 
         try {
-            sessionId =
-                    jwtUtil.extractSessionId(
-                            token
-                    );
+            if (!JwtUtil.SESSION_ACCESS_TOKEN_TYPE.equals(
+                    jwtUtil.extractTokenType(token))) {
+                return Optional.empty();
+            }
 
+            email = jwtUtil.extractUsername(token);
         } catch (RuntimeException e) {
             return Optional.empty();
         }
 
-        AuthSession session =
-                sessionRepository
-                        .findById(
-                                sessionId
-                        )
-                        .orElse(null);
+        if (email == null || email.isBlank()) {
+            return Optional.empty();
+        }
+
+        return validateSessionAccess(token, email);
+    }
+
+    private Optional<ValidatedSessionAccess> validateSessionAccess(
+            String token,
+            String email
+    ) {
+        UUID sessionId;
+        Instant tokenExpiresAt;
+
+        try {
+            sessionId = jwtUtil.extractSessionId(token);
+            tokenExpiresAt = jwtUtil.extractExpiresAt(token);
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+
+        if (tokenExpiresAt == null) {
+            return Optional.empty();
+        }
+
+        AuthSession session = sessionRepository.findById(sessionId).orElse(null);
+        Instant now = Instant.now();
 
         if (session == null
                 || session.getRevokedAt() != null
                 || session.getExpiresAt() == null
-                || !Instant.now().isBefore(
-                session.getExpiresAt()
-        )) {
+                || !now.isBefore(session.getExpiresAt())
+                || !now.isBefore(tokenExpiresAt)) {
             return Optional.empty();
         }
 
-        User sessionUser =
-                session.getUser();
+        User user = session.getUser();
 
-        if (sessionUser == null
-                || !sessionUser.isEnabled()
-                || sessionUser.getEmail() == null
-                || !email.equals(
-                sessionUser.getEmail()
-        )) {
+        if (user == null
+                || !user.isEnabled()
+                || !user.isAccountNonLocked()
+                || !user.isAccountNonExpired()
+                || !user.isCredentialsNonExpired()
+                || !email.equals(user.getEmail())) {
             return Optional.empty();
         }
+
+        Instant expiresAt = tokenExpiresAt.isBefore(session.getExpiresAt())
+                ? tokenExpiresAt
+                : session.getExpiresAt();
 
         return Optional.of(
-                email
+                new ValidatedSessionAccess(sessionId, email, expiresAt)
         );
+    }
+
+    public record ValidatedSessionAccess(
+            UUID sessionId,
+            String email,
+            Instant expiresAt
+    ) {
     }
 
     @Transactional

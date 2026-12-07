@@ -148,3 +148,160 @@ export function logoutSession(): Promise<void> {
 
     return logoutInFlight;
 }
+
+export function createWatchAuthorization(socket: WebSocket) {
+    let timer: number | null = null;
+    let generation = 0;
+    let lastToken: string | null = null;
+    let authSessionId: string | null = null;
+    let expiresAt = 0;
+    let ackDeadline = 0;
+    let lastAttemptAt = 0;
+    let inFlight = false;
+
+    function stop() {
+        generation++;
+
+        if (timer !== null) {
+            window.clearInterval(timer);
+            timer = null;
+        }
+
+        lastToken = null;
+        authSessionId = null;
+        expiresAt = 0;
+        ackDeadline = 0;
+        lastAttemptAt = 0;
+        inFlight = false;
+    }
+
+    function fail() {
+        stop();
+        socket.close();
+    }
+
+    function begin(token: string) {
+        stop();
+        lastToken = token;
+        authSessionId = readClaims(token).sid ?? null;
+    }
+
+    async function tick() {
+        if (socket.readyState !== WebSocket.OPEN) {
+            stop();
+            return;
+        }
+
+        const now = Date.now();
+        const currentToken = useAuthStore.getState().token;
+
+        if (
+            !currentToken ||
+            !authSessionId ||
+            readClaims(currentToken).sid !== authSessionId ||
+            now >= expiresAt ||
+            (ackDeadline !== 0 && now >= ackDeadline)
+        ) {
+            fail();
+            return;
+        }
+
+        if (
+            inFlight ||
+            ackDeadline !== 0 ||
+            expiresAt - now > 60000 ||
+            now - lastAttemptAt < 15000
+        ) {
+            return;
+        }
+
+        const attemptGeneration = generation;
+
+        inFlight = true;
+        lastAttemptAt = now;
+
+        try {
+            const nextToken = currentToken === lastToken
+                ? await refreshAccessToken(currentToken)
+                : await getValidAccessToken();
+
+            if (
+                generation !== attemptGeneration ||
+                socket.readyState !== WebSocket.OPEN
+            ) {
+                return;
+            }
+
+            const storedToken = useAuthStore.getState().token;
+
+            if (
+                !nextToken ||
+                !storedToken ||
+                readClaims(nextToken).sid !== authSessionId ||
+                readClaims(storedToken).sid !== authSessionId ||
+                Date.now() >= expiresAt
+            ) {
+                fail();
+                return;
+            }
+
+            socket.send(JSON.stringify({
+                type: "watch_auth_renew",
+                token: nextToken,
+            }));
+
+            lastToken = nextToken;
+            ackDeadline = Date.now() + 15000;
+        } catch {
+            if (
+                generation === attemptGeneration &&
+                (!useAuthStore.getState().token ||
+                    Date.now() >= expiresAt)
+            ) {
+                fail();
+            }
+        } finally {
+            if (generation === attemptGeneration) {
+                inFlight = false;
+            }
+        }
+    }
+
+    function accept(value: unknown): boolean {
+        if (
+            !authSessionId ||
+            typeof value !== "number" ||
+            !Number.isFinite(value) ||
+            value <= Date.now()
+        ) {
+            fail();
+            return false;
+        }
+
+        expiresAt = value;
+        ackDeadline = 0;
+
+        if (timer === null) {
+            timer = window.setInterval(() => {
+                void tick();
+            }, 5000);
+        }
+
+        return true;
+    }
+
+    function renewed(value: unknown) {
+        if (ackDeadline === 0) {
+            return;
+        }
+
+        accept(value);
+    }
+
+    return {
+        begin,
+        accept,
+        renewed,
+        stop,
+    };
+}

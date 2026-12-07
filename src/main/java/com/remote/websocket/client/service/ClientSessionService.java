@@ -1,5 +1,6 @@
 package com.remote.websocket.client.service;
 
+import com.remote.auth.service.AuthSessionSecurityService;
 import com.remote.core.model.User;
 import com.remote.pc.model.Pc;
 import com.remote.remoteaccess.model.RemoteSession;
@@ -19,8 +20,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.concurrent.ConcurrentHashMap;
 
 
@@ -35,6 +39,7 @@ public class ClientSessionService {
     private final VideoStreamControlService videoStreamControlService;
     private final WebSocketMessageSender webSocketMessageSender;
     private final WatchAuthorizationService watchAuthorizationService;
+    private final AuthSessionSecurityService authSecurity;
 
     private final Map<String, Long> remoteSessionIds =
             new ConcurrentHashMap<>();
@@ -45,6 +50,8 @@ public class ClientSessionService {
     // Trusted education session ID returned by WatchAuthorizationService.
     private final Map<String, Long> sessionEducationIds = new ConcurrentHashMap<>();
     private final Map<String, Long> sessionSupportIds = new ConcurrentHashMap<>();
+
+    private final Map<String, WatchSessionAuthorization> sessionAuthorizations = new ConcurrentHashMap<>();
 
     private final Map<String, String> sessionProfiles =
             new ConcurrentHashMap<>();
@@ -66,10 +73,13 @@ public class ClientSessionService {
             @Lazy AgentWebSocketHandler agentWebSocketHandler,
             VideoStreamControlService videoStreamControlService,
             WebSocketMessageSender webSocketMessageSender,
-            WatchAuthorizationService watchAuthorizationService
+            WatchAuthorizationService watchAuthorizationService,
+            AuthSessionSecurityService authSecurity
     ) {
         this.watchAuthorizationService =
                 watchAuthorizationService;
+
+        this.authSecurity = authSecurity;
 
         this.remoteSessionRepository =
                 remoteSessionRepository;
@@ -122,6 +132,13 @@ public class ClientSessionService {
         RemoteSession saved = remoteSessionRepository.save(remoteSession);
 
         remoteSessionIds.put(session.getId(), saved.getId());
+        sessionAuthorizations.put(
+                session.getId(),
+                new WatchSessionAuthorization(
+                        access.authSessionId(),
+                        access.expiresAt()
+                )
+        );
         sessionPcIds.put(session.getId(), pcId);
         if (access.educationSessionId() != null) {
             sessionEducationIds.put(session.getId(), access.educationSessionId());
@@ -155,9 +172,58 @@ public class ClientSessionService {
 
         webSocketMessageSender.send(
                 session,
-                new TextMessage("{\"type\":\"watch_accepted\",\"pcId\":" + pcId + "}")
+                new TextMessage(
+                        "{\"type\":\"watch_accepted\",\"pcId\":" + pcId
+                                + ",\"authExpiresAt\":" + access.expiresAt().toEpochMilli()
+                                + "}"
+                )
         );
 
+    }
+
+    public synchronized Optional<Instant> renewAuthorization(
+            WebSocketSession session,
+            String token
+    ) {
+        String sessionId = session.getId();
+
+        WatchSessionAuthorization current =
+                sessionAuthorizations.get(sessionId);
+
+        Long pcId = sessionPcIds.get(sessionId);
+
+        if (!session.isOpen()
+                || current == null
+                || !isWatchingPc(sessionId, pcId)) {
+            return Optional.empty();
+        }
+
+        var validated = authSecurity.validateSessionAccess(token);
+
+        if (validated.isEmpty()) {
+            return Optional.empty();
+        }
+
+        var access = validated.get();
+        Instant now = Instant.now();
+
+        if (!session.isOpen()
+                || !now.isBefore(current.expiresAt())
+                || !now.isBefore(access.expiresAt())
+                || !current.authSessionId().equals(access.sessionId())
+                || !access.email().equals(sessionUsernames.get(sessionId))) {
+            return Optional.empty();
+        }
+
+        sessionAuthorizations.put(
+                sessionId,
+                new WatchSessionAuthorization(
+                        current.authSessionId(),
+                        access.expiresAt()
+                )
+        );
+
+        return Optional.of(access.expiresAt());
     }
 
     public void handleMetrics(
@@ -170,6 +236,13 @@ public class ClientSessionService {
                 );
 
         if (remoteSessionId == null) {
+            return;
+        }
+
+        if (!isWatchingPc(
+                session.getId(),
+                sessionPcIds.get(session.getId())
+        )) {
             return;
         }
 
@@ -264,8 +337,7 @@ public class ClientSessionService {
                         session.getId()
                 );
 
-        videoStreamControlService.viewerDisconnected(session);
-
+        sessionAuthorizations.remove(session.getId());
         sessionPcIds.remove(session.getId());
         sessionEducationIds.remove(session.getId());
         sessionSupportIds.remove(session.getId());
@@ -289,6 +361,8 @@ public class ClientSessionService {
         metricsCount.remove(
                 session.getId()
         );
+
+        videoStreamControlService.viewerDisconnected(session);
 
         if (remoteSessionId == null) {
             return;
@@ -356,7 +430,13 @@ public class ClientSessionService {
     // Для последующей защиты команд, настроек и файлов.
     // Пока WebSocketClientHandler должен вызывать эту проверку отдельно.
     public boolean isWatchingPc(String sessionId, Long pcId) {
-        return pcId != null && pcId.equals(sessionPcIds.get(sessionId));
+        WatchSessionAuthorization authorization =
+                sessionAuthorizations.get(sessionId);
+
+        return authorization != null
+                && Instant.now().isBefore(authorization.expiresAt())
+                && pcId != null
+                && pcId.equals(sessionPcIds.get(sessionId));
     }
 
     /** True only for a watch authenticated against this exact education session. */
@@ -451,11 +531,60 @@ public class ClientSessionService {
             ClientViewerRegistry viewerRegistry,
             Consumer<WebSocketSession> closeSignalling
     ) {
+        return revokeViewers(
+                sessionId -> email.equals(sessionUsernames.get(sessionId)),
+                viewerRegistry,
+                closeSignalling
+        );
+    }
+
+    public synchronized Set<WebSocketSession> revokeAuthSessionViewers(
+            UUID authSessionId,
+            ClientViewerRegistry viewerRegistry,
+            Consumer<WebSocketSession> closeSignalling
+    ) {
+        return revokeViewers(
+                sessionId -> {
+                    WatchSessionAuthorization authorization =
+                            sessionAuthorizations.get(sessionId);
+
+                    return authorization != null
+                            && authSessionId.equals(authorization.authSessionId());
+                },
+                viewerRegistry,
+                closeSignalling
+        );
+    }
+
+    public synchronized Set<WebSocketSession> revokeExpiredViewers(
+            ClientViewerRegistry viewerRegistry,
+            Consumer<WebSocketSession> closeSignalling
+    ) {
+        Instant now = Instant.now();
+
+        return revokeViewers(
+                sessionId -> {
+                    WatchSessionAuthorization authorization =
+                            sessionAuthorizations.get(sessionId);
+
+                    return authorization == null
+                            || !now.isBefore(authorization.expiresAt());
+                },
+                viewerRegistry,
+                closeSignalling
+        );
+    }
+
+    private Set<WebSocketSession> revokeViewers(
+            Predicate<String> matches,
+            ClientViewerRegistry viewerRegistry,
+            Consumer<WebSocketSession> closeSignalling
+    ) {
         Set<WebSocketSession> revokedViewers = new HashSet<>();
 
         for (Long pcId : Set.copyOf(sessionPcIds.values())) {
             for (WebSocketSession viewer : viewerRegistry.getViewers(pcId)) {
-                if (!email.equals(sessionUsernames.get(viewer.getId()))) {
+                if (!matches.test(viewer.getId())) {
                     continue;
                 }
 
@@ -589,6 +718,12 @@ public class ClientSessionService {
                 > Integer.MAX_VALUE
                 ? Integer.MAX_VALUE
                 : (int) normalizedSeconds;
+    }
+
+    private record WatchSessionAuthorization(
+            UUID authSessionId,
+            Instant expiresAt
+    ) {
     }
 
     private double round(

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getValidAccessToken } from "../auth/authSession";
+import { createWatchAuthorization, getValidAccessToken } from "../auth/authSession";
 import { useAuthStore } from "../auth/authStore";
 
 type RemoteSocketStatus = "connecting" | "connected" | "disconnected" | "error";
@@ -175,6 +175,7 @@ function getWatchKey(target: RemoteWatchTarget): string {
 
 export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
     const socketRef = useRef<WebSocket | null>(null);
+    const watchAuthorizationRef = useRef<ReturnType<typeof createWatchAuthorization> | null>(null);
     const signallingListenersRef = useRef(new Set<(message: WebRtcEnvelope) => void>());
     const reconnectTimerRef = useRef<number | null>(null);
     const disposedRef = useRef(false);
@@ -205,6 +206,8 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
 
         const requestId = ++watchRequestIdRef.current;
 
+        watchAuthorizationRef.current?.stop();
+
         acceptedKeyRef.current = "";
         watchedKeyRef.current = key;
         setWatchStatus("pending");
@@ -225,6 +228,8 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
             if (!token || useAuthStore.getState().token !== token) {
                 throw new Error("Authorization required");
             }
+
+            watchAuthorizationRef.current?.begin(token);
 
             socket.send(JSON.stringify({
                 type: "watch",
@@ -278,6 +283,9 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
             const socket = new WebSocket(wsUrl);
             socketRef.current = socket;
 
+            const authorization = createWatchAuthorization(socket);
+            watchAuthorizationRef.current = authorization;
+
             socket.onopen = () => {
                 if (disposedRef.current || socketRef.current !== socket) {
                     return;
@@ -304,6 +312,7 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
                             message?: string;
                             action?: string;
                             pcId?: number;
+                            authExpiresAt?: number;
                         };
 
                         if (json.type === "webrtc_signal_opened" ||
@@ -321,11 +330,18 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
                         if (json.type === "watch_accepted") {
                             const target = watchTargetRef.current;
                             if (target && json.pcId === target.pcId && watchedKeyRef.current === getWatchKey(target)) {
+                                if (!authorization.accept(json.authExpiresAt)) {
+                                    return;
+                                }
+
                                 acceptedKeyRef.current = watchedKeyRef.current;
                                 setWatchStatus("accepted");
                                 console.info("REMOTE_WATCH_ACCEPTED", json.pcId);
                             }
+                        } else if (json.type === "watch_auth_renewed") {
+                            authorization.renewed(json.authExpiresAt);
                         } else if (json.type === "watch_denied" || json.type === "watch_revoked") {
+                            authorization.stop();
                             // A revoked watch must immediately tear down the WebRTC effect.
                             acceptedKeyRef.current = "";
                             setWatchStatus("denied");
@@ -355,11 +371,14 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
             };
 
             socket.onclose = () => {
+                authorization.stop();
+
                 if (socketRef.current !== socket) {
                     return;
                 }
 
                 watchRequestIdRef.current++;
+                watchAuthorizationRef.current = null;
                 socketRef.current = null;
                 watchedKeyRef.current = "";
                 acceptedKeyRef.current = "";
@@ -398,6 +417,9 @@ export function useRemoteSocket(watchTarget?: RemoteWatchTarget) {
             } catch {
                 // ignore
             }
+
+            watchAuthorizationRef.current?.stop();
+            watchAuthorizationRef.current = null;
 
             socketRef.current?.close();
             socketRef.current = null;

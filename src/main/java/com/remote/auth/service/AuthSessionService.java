@@ -1,6 +1,8 @@
 package com.remote.auth.service;
 
 import com.remote.auth.dto.LoginRequest;
+import com.remote.auth.event.AuthSessionRevokedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.remote.auth.model.AuthSession;
 import com.remote.auth.model.AuthSessionRevokeReason;
 import com.remote.auth.repository.AuthSessionRepository;
@@ -34,6 +36,7 @@ public class AuthSessionService {
     private final AuthService authService;
     private final JwtUtil jwtUtil;
     private final SecureTokenService secureTokenService;
+    private final ApplicationEventPublisher eventPublisher;
 
     private final long refreshLifetimeDays;
 
@@ -42,6 +45,7 @@ public class AuthSessionService {
             AuthService authService,
             JwtUtil jwtUtil,
             SecureTokenService secureTokenService,
+            ApplicationEventPublisher eventPublisher,
             @Value("${auth.session.refresh-lifetime-days:30}")
             long refreshLifetimeDays
     ) {
@@ -62,6 +66,8 @@ public class AuthSessionService {
 
         this.secureTokenService =
                 secureTokenService;
+
+        this.eventPublisher = eventPublisher;
 
         this.refreshLifetimeDays =
                 refreshLifetimeDays;
@@ -305,6 +311,10 @@ public class AuthSessionService {
 
         sessionRepository.save(
                 session
+        );
+
+        eventPublisher.publishEvent(
+                new AuthSessionRevokedEvent(session.getId())
         );
     }
 
