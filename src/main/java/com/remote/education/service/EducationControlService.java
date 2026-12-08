@@ -6,9 +6,9 @@ import com.remote.education.model.EducationParticipantStatus;
 import com.remote.education.model.EducationSession;
 import com.remote.education.model.EducationSessionEventType;
 import com.remote.education.model.EducationSessionParticipant;
+import com.remote.education.model.EducationSessionStatus;
 import com.remote.education.repository.EducationSessionParticipantRepository;
 import com.remote.education.repository.EducationSessionRepository;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.remote.education.dto.EducationParticipantResponse;
@@ -38,8 +38,14 @@ public class EducationControlService {
         User student = userRepository.findByUsername(username)
                 .orElseThrow(() -> new IllegalArgumentException("Пользователь не найден"));
 
-        EducationSession session = sessionRepository.findBySessionCode(sessionCode)
+        EducationSession session = sessionRepository.findBySessionCodeForUpdate(sessionCode)
                 .orElseThrow(() -> new IllegalArgumentException("Учебная сессия не найдена"));
+
+        requireActiveSession(session);
+
+        if (!Boolean.TRUE.equals(session.getAllowStudentControl())) {
+            throw new IllegalArgumentException("В этой сессии управление ученикам запрещено");
+        }
 
         EducationSessionParticipant participant = participantRepository
                 .findByEducationSessionAndStudent(session, student)
@@ -67,8 +73,7 @@ public class EducationControlService {
 
     @Transactional
     public EducationSessionParticipant grantControl(String teacherUsername, Long participantId) {
-        EducationSessionParticipant participant = participantRepository.findWithDetailsById(participantId)
-                .orElseThrow(() -> new IllegalArgumentException("Участник не найден"));
+        EducationSessionParticipant participant = findParticipantForUpdate(participantId);
 
         EducationSession session = participant.getEducationSession();
 
@@ -76,7 +81,9 @@ public class EducationControlService {
             throw new IllegalArgumentException("Только преподаватель может выдавать управление");
         }
 
-        if (!session.getAllowStudentControl()) {
+        requireActiveSession(session);
+
+        if (!Boolean.TRUE.equals(session.getAllowStudentControl())) {
             throw new IllegalArgumentException("В этой сессии управление ученикам запрещено");
         }
 
@@ -110,14 +117,15 @@ public class EducationControlService {
 
     @Transactional
     public EducationSessionParticipant rejectControl(String teacherUsername, Long participantId) {
-        EducationSessionParticipant participant = participantRepository.findWithDetailsById(participantId)
-                .orElseThrow(() -> new IllegalArgumentException("Участник не найден"));
+        EducationSessionParticipant participant = findParticipantForUpdate(participantId);
 
         EducationSession session = participant.getEducationSession();
 
         if (!session.getTeacher().getUsername().equals(teacherUsername)) {
             throw new IllegalArgumentException("Только преподаватель может отклонить запрос управления");
         }
+
+        requireActiveSession(session);
 
         participant.setControlRequested(false);
         participant.setHasControl(false);
@@ -137,14 +145,15 @@ public class EducationControlService {
 
     @Transactional
     public EducationSessionParticipant revokeControl(String teacherUsername, Long participantId) {
-        EducationSessionParticipant participant = participantRepository.findWithDetailsById(participantId)
-                .orElseThrow(() -> new IllegalArgumentException("Участник не найден"));
+        EducationSessionParticipant participant = findParticipantForUpdate(participantId);
 
         EducationSession session = participant.getEducationSession();
 
         if (!session.getTeacher().getUsername().equals(teacherUsername)) {
             throw new IllegalArgumentException("Только преподаватель может забрать управление");
         }
+
+        requireActiveSession(session);
 
         participant.setHasControl(false);
         participant.setControlRequested(false);
@@ -163,25 +172,43 @@ public class EducationControlService {
     }
 
     @Transactional(readOnly = true)
-    public boolean hasControlInSession(String sessionCode) {
-        String username = SecurityContextHolder.getContext().getAuthentication().getName();
-        return hasControlInSession(username, sessionCode);
+    public boolean hasAuthorizedControl(
+            String username,
+            Long educationSessionId,
+            Long pcId,
+            boolean requireFileTransfer
+    ) {
+        if (username == null || username.isBlank()
+                || educationSessionId == null || educationSessionId <= 0
+                || pcId == null || pcId <= 0) {
+            return false;
+        }
+
+        return participantRepository.existsAuthorizedControl(
+                educationSessionId,
+                pcId,
+                username,
+                EducationSessionStatus.ACTIVE,
+                EducationParticipantStatus.APPROVED,
+                requireFileTransfer
+        );
     }
 
-    @Transactional(readOnly = true)
-    public boolean hasControlInSession(String username, String sessionCode) {
-        User student = userRepository.findByUsername(username)
-                .orElseThrow(() -> new IllegalArgumentException("Пользователь не найден"));
+    private EducationSessionParticipant findParticipantForUpdate(Long participantId) {
+        Long sessionId = participantRepository.findSessionIdByParticipantId(participantId)
+                .orElseThrow(() -> new IllegalArgumentException("Участник не найден"));
 
-        EducationSession session = sessionRepository.findBySessionCode(sessionCode)
+        sessionRepository.findByIdForUpdate(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("Учебная сессия не найдена"));
 
-        return participantRepository.findByEducationSessionAndStudent(session, student)
-                .map(participant ->
-                        participant.getStatus() == EducationParticipantStatus.APPROVED
-                                && participant.isHasControl()
-                )
-                .orElse(false);
+        return participantRepository.findWithDetailsById(participantId)
+                .orElseThrow(() -> new IllegalArgumentException("Участник не найден"));
+    }
+
+    private void requireActiveSession(EducationSession session) {
+        if (session.getStatus() != EducationSessionStatus.ACTIVE) {
+            throw new IllegalArgumentException("Учебная сессия уже не активна");
+        }
     }
 
     @Transactional

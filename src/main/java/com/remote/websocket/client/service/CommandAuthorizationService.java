@@ -1,8 +1,5 @@
 package com.remote.websocket.client.service;
 
-import com.remote.education.model.EducationSession;
-import com.remote.education.model.EducationSessionStatus;
-import com.remote.education.repository.EducationSessionRepository;
 import com.remote.education.service.EducationControlService;
 import com.remote.service.SessionPermissionService;
 import com.remote.support.service.SupportSessionService;
@@ -16,18 +13,15 @@ public class CommandAuthorizationService {
 
     private final SessionPermissionService sessionPermissionService;
     private final EducationControlService educationControlService;
-    private final EducationSessionRepository educationSessionRepository;
     private final SupportSessionService supportSessionService;
 
     public CommandAuthorizationService(
             SessionPermissionService sessionPermissionService,
             EducationControlService educationControlService,
-            EducationSessionRepository educationSessionRepository,
             SupportSessionService supportSessionService
     ) {
         this.sessionPermissionService = sessionPermissionService;
         this.educationControlService = educationControlService;
-        this.educationSessionRepository = educationSessionRepository;
         this.supportSessionService = supportSessionService;
     }
 
@@ -36,6 +30,7 @@ public class CommandAuthorizationService {
             String action,
             String username,
             Long pcId,
+            Long educationSessionId,
             JsonNode json
     ) {
         if (profile == null || action == null || action.isBlank()
@@ -53,26 +48,12 @@ public class CommandAuthorizationService {
         }
 
         if (PROFILE_EDUCATION_STUDENT.equals(profile)) {
-            String educationCode = readCode(json, "educationCode");
-            if (educationCode == null || !isRemoteControlAction(action)) {
-                return false;
-            }
-
-            EducationSession session = educationSessionRepository
-                    .findBySessionCode(educationCode)
-                    .orElse(null);
-
-            if (session == null
-                    || session.getStatus() != EducationSessionStatus.ACTIVE
-                    || session.getTeacherPc() == null
-                    || !pcId.equals(session.getTeacherPc().getId())) {
-                return false;
-            }
-
-            // Проверка участия и действующего разрешения на управление.
-            return educationControlService.hasControlInSession(
+            return isRemoteControlAction(action)
+                    && educationControlService.hasAuthorizedControl(
                     username,
-                    educationCode
+                    educationSessionId,
+                    pcId,
+                    false
             );
         }
 

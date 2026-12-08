@@ -82,6 +82,9 @@ public class EducationSessionParticipant {
     @Column(name = "screen_share_active", nullable = false)
     private boolean screenShareActive = false;
 
+    @Column(name = "screen_share_pc_id")
+    private Long screenSharePcId;
+
     @Column(name = "screen_share_requested_at")
     private Instant screenShareRequestedAt;
 

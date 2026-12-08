@@ -119,24 +119,18 @@ public class ActiveWatchRevocationService {
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    public void onEducationSessionFinished(EducationWatchRevokedEvent event) {
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onEducationWatchRevoked(EducationWatchRevokedEvent event) {
         if (event == null || event.educationSessionId() == null || event.pcId() == null) {
             return;
         }
-        int revoked = 0;
-        for (WebSocketSession viewer : viewerRegistry.getViewers(event.pcId())) {
-            try {
-                if (clientSessionService.revokeEducationViewer(
-                        viewer,
-                        event.educationSessionId(),
-                        webRtcSignallingService::closeForViewer)) {
-                    revoked++;
-                }
-            } catch (RuntimeException ex) {
-                log.error("Failed to revoke education viewer: educationSessionId={}, viewerId={}",
-                        event.educationSessionId(), viewer.getId(), ex);
-            }
-        }
+        int revoked = clientSessionService.revokeEducationViewers(
+                event.educationSessionId(),
+                event.pcId(),
+                event.viewerUsername(),
+                viewerRegistry,
+                webRtcSignallingService::closeForViewer
+        );
         log.info("Education watch revocation finished: educationSessionId={}, revoked={}",
                 event.educationSessionId(), revoked);
     }

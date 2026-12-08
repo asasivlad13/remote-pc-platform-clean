@@ -54,8 +54,10 @@ public class EducationSessionController {
     }
 
     @GetMapping("/{sessionCode}")
-    public EducationSessionResponse getByCode(@PathVariable String sessionCode) {
-        return educationSessionService.getByCodeResponse(sessionCode);
+    public EducationSessionResponse getByCode(@PathVariable String sessionCode,
+                                              HttpServletRequest request) {
+        String username = currentUserService.extractUsername(request);
+        return educationSessionService.getByCodeResponse(username, sessionCode);
     }
 
     @GetMapping("/{sessionCode}/teacher-screen")

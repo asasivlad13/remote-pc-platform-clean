@@ -434,4 +434,409 @@ class WatchAuthorizationSecurityTests {
         assertFalse(sessions.isWatchingPc(socket.getId(), PC_ID));
         assertTrue(registry.getViewers(PC_ID).isEmpty());
     }
+
+    private WebSocketSession openEducationWatch(
+            String socketId,
+            String username,
+            Long educationSessionId
+    ) throws Exception {
+        return openEducationWatch(
+                socketId,
+                username,
+                educationSessionId,
+                "education_student"
+        );
+    }
+
+    private WebSocketSession openEducationWatch(
+            String socketId,
+            String username,
+            Long educationSessionId,
+            String profile
+    ) throws Exception {
+        WebSocketSession socket = mock(WebSocketSession.class);
+
+        when(socket.getId()).thenReturn(socketId);
+        when(socket.isOpen()).thenReturn(true);
+
+        User student = mock(User.class);
+        when(student.getEmail()).thenReturn(username);
+
+        long historyId = nextHistoryId++;
+
+        RemoteSession history = mock(RemoteSession.class);
+
+        when(history.getId()).thenReturn(historyId);
+
+        when(repository.save(any(RemoteSession.class)))
+                .thenReturn(history);
+
+        when(repository.findById(historyId))
+                .thenReturn(Optional.of(history));
+
+        when(watchAuthorization.authorize(
+                any(JsonNode.class),
+                eq(profile)
+        )).thenReturn(Optional.of(
+                new AuthorizedWatch(
+                        student,
+                        pc,
+                        profile,
+                        educationSessionId,
+                        null,
+                        UUID.randomUUID(),
+                        futureExpiry()
+                )
+        ));
+
+        sessions.handleWatch(
+                socket,
+                objectMapper.createObjectNode()
+                        .put("pcId", PC_ID)
+                        .put("token", "test-token")
+                        .put("mode", "Education"),
+                profile
+        );
+
+        assertTrue(sessions.isWatchingPc(socketId, PC_ID));
+
+        return socket;
+    }
+
+    @Test
+    void targetedEducationRevocationPreservesOtherViewers() throws Exception {
+        var first = openEducationWatch(
+                "student-1-tab-1", "first@example.test", 100L);
+
+        var secondTab = openEducationWatch(
+                "student-1-tab-2", "first@example.test", 100L);
+
+        var anotherStudent = openEducationWatch(
+                "student-2", "second@example.test", 100L);
+
+        var anotherSession = openEducationWatch(
+                "another-session", "first@example.test", 101L);
+
+        var personal = openWatch(
+                "personal-viewer", authSessionId, futureExpiry());
+
+        revocation.onEducationWatchRevoked(
+                new EducationWatchRevokedEvent(
+                        100L, PC_ID, "first@example.test")
+        );
+
+        assertFalse(sessions.isWatchingPc(first.getId(), PC_ID));
+        assertFalse(sessions.isWatchingPc(secondTab.getId(), PC_ID));
+
+        assertNull(sessions.getWatchContext(first.getId(), PC_ID));
+        assertNull(sessions.getWatchContext(secondTab.getId(), PC_ID));
+
+        assertTrue(sessions.isWatchingPc(anotherStudent.getId(), PC_ID));
+        assertTrue(sessions.isWatchingPc(anotherSession.getId(), PC_ID));
+        assertTrue(sessions.isWatchingPc(personal.getId(), PC_ID));
+
+        assertEquals(
+                Set.of(anotherStudent, anotherSession, personal),
+                registry.getViewers(PC_ID)
+        );
+
+        verify(signalling).closeForViewer(first);
+        verify(signalling).closeForViewer(secondTab);
+
+        verify(signalling, never()).closeForViewer(anotherStudent);
+        verify(signalling, never()).closeForViewer(anotherSession);
+        verify(signalling, never()).closeForViewer(personal);
+    }
+
+    @Test
+    void finishedEducationSessionRevokesOnlyItsStudents() throws Exception {
+        var first = openEducationWatch(
+                "student-1", "first@example.test", 100L);
+
+        var second = openEducationWatch(
+                "student-2", "second@example.test", 100L);
+
+        var anotherSession = openEducationWatch(
+                "student-3", "third@example.test", 101L);
+
+        var personal = openWatch(
+                "personal-viewer", authSessionId, futureExpiry());
+
+        revocation.onEducationWatchRevoked(
+                new EducationWatchRevokedEvent(100L, PC_ID)
+        );
+
+        assertFalse(sessions.isWatchingPc(first.getId(), PC_ID));
+        assertFalse(sessions.isWatchingPc(second.getId(), PC_ID));
+
+        assertTrue(sessions.isWatchingPc(anotherSession.getId(), PC_ID));
+        assertTrue(sessions.isWatchingPc(personal.getId(), PC_ID));
+
+        assertEquals(
+                Set.of(anotherSession, personal),
+                registry.getViewers(PC_ID)
+        );
+
+        verify(signalling).closeForViewer(first);
+        verify(signalling).closeForViewer(second);
+
+        verify(signalling, never()).closeForViewer(anotherSession);
+        verify(signalling, never()).closeForViewer(personal);
+    }
+
+    @Test
+    void targetedTeacherRevocationPreservesIndependentViewers() throws Exception {
+        String teacher = "teacher@example.test";
+        String profile = "education_teacher_view_student";
+
+        var first = openEducationWatch(
+                "teacher-tab-1", teacher, 100L, profile);
+
+        var secondTab = openEducationWatch(
+                "teacher-tab-2", teacher, 100L, profile);
+
+        var anotherTeacher = openEducationWatch(
+                "another-teacher", "other@example.test", 100L, profile);
+
+        var anotherSession = openEducationWatch(
+                "another-session", teacher, 101L, profile);
+
+        var personal = openWatch(
+                "personal-owner", authSessionId, futureExpiry());
+
+        clearInvocations(signalling, sender);
+
+        revocation.onEducationWatchRevoked(
+                new EducationWatchRevokedEvent(
+                        100L, PC_ID, teacher)
+        );
+
+        assertFalse(sessions.isWatchingPc(first.getId(), PC_ID));
+        assertFalse(sessions.isWatchingPc(secondTab.getId(), PC_ID));
+
+        assertNull(sessions.getWatchContext(first.getId(), PC_ID));
+        assertNull(sessions.getWatchContext(secondTab.getId(), PC_ID));
+
+        assertTrue(sessions.isWatchingPc(
+                anotherTeacher.getId(), PC_ID));
+
+        assertTrue(sessions.isWatchingPc(
+                anotherSession.getId(), PC_ID));
+
+        assertTrue(sessions.isWatchingPc(
+                personal.getId(), PC_ID));
+
+        assertEquals(
+                Set.of(anotherTeacher, anotherSession, personal),
+                registry.getViewers(PC_ID)
+        );
+
+        verify(signalling).closeForViewer(first);
+        verify(signalling).closeForViewer(secondTab);
+
+        verify(signalling, never()).closeForViewer(anotherTeacher);
+        verify(signalling, never()).closeForViewer(anotherSession);
+        verify(signalling, never()).closeForViewer(personal);
+
+        verify(sender).send(
+                eq(first),
+                any(org.springframework.web.socket.TextMessage.class)
+        );
+
+        verify(sender).send(
+                eq(secondTab),
+                any(org.springframework.web.socket.TextMessage.class)
+        );
+
+        verifyNoMoreInteractions(sender);
+    }
+
+    @Test
+    void bulkEducationRevocationIncludesTeacherViewingProfile() throws Exception {
+        String profile = "education_teacher_view_student";
+
+        var teacher = openEducationWatch(
+                "teacher-viewer", "teacher@example.test", 100L, profile);
+
+        var student = openEducationWatch(
+                "student-viewer", "student@example.test", 100L);
+
+        var independent = openEducationWatch(
+                "independent-teacher", "teacher@example.test", 101L, profile);
+
+        var personal = openWatch(
+                "personal-owner", authSessionId, futureExpiry());
+
+        revocation.onEducationWatchRevoked(
+                new EducationWatchRevokedEvent(100L, PC_ID)
+        );
+
+        assertFalse(sessions.isWatchingPc(teacher.getId(), PC_ID));
+        assertFalse(sessions.isWatchingPc(student.getId(), PC_ID));
+
+        assertNull(sessions.getWatchContext(teacher.getId(), PC_ID));
+        assertNull(sessions.getWatchContext(student.getId(), PC_ID));
+
+        assertTrue(sessions.isWatchingPc(independent.getId(), PC_ID));
+        assertTrue(sessions.isWatchingPc(personal.getId(), PC_ID));
+
+        assertEquals(
+                Set.of(independent, personal),
+                registry.getViewers(PC_ID)
+        );
+
+        verify(signalling).closeForViewer(teacher);
+        verify(signalling).closeForViewer(student);
+
+        verify(signalling, never()).closeForViewer(independent);
+        verify(signalling, never()).closeForViewer(personal);
+    }
+
+    @Test
+    void teacherRevocationClosesOnlyMatchingRealSignallingBridge() throws Exception {
+        String teacher = "teacher@example.test";
+
+        var teacherViewer = openEducationWatch(
+                "teacher-viewer",
+                teacher,
+                100L,
+                "education_teacher_view_student"
+        );
+
+        var personalViewer = openWatch(
+                "personal-owner",
+                authSessionId,
+                futureExpiry()
+        );
+
+        var agentRegistry = mock(
+                com.remote.websocket.agent.service.AgentSessionRegistry.class
+        );
+
+        WebSocketSession agentSocket = mock(WebSocketSession.class);
+
+        when(agentSocket.getId()).thenReturn("agent-socket");
+        when(agentSocket.isOpen()).thenReturn(true);
+        when(agentRegistry.getByPcId(PC_ID)).thenReturn(agentSocket);
+
+        WebRtcSignallingService realSignalling =
+                new WebRtcSignallingService(
+                        sessions,
+                        agentRegistry,
+                        sender,
+                        objectMapper
+                );
+
+        ActiveWatchRevocationService realRevocation =
+                new ActiveWatchRevocationService(
+                        registry,
+                        sessions,
+                        realSignalling
+                );
+
+        String teacherConnectionId =
+                realSignalling.open(teacherViewer, PC_ID);
+
+        String personalConnectionId =
+                realSignalling.open(personalViewer, PC_ID);
+
+        assertNotNull(teacherConnectionId);
+        assertNotNull(personalConnectionId);
+        assertNotEquals(teacherConnectionId, personalConnectionId);
+
+        clearInvocations(sender);
+
+        realRevocation.onEducationWatchRevoked(
+                new EducationWatchRevokedEvent(
+                        100L, PC_ID, teacher
+                )
+        );
+
+        assertFalse(sessions.isWatchingPc(
+                teacherViewer.getId(), PC_ID));
+
+        assertTrue(sessions.isWatchingPc(
+                personalViewer.getId(), PC_ID));
+
+        assertEquals(
+                Set.of(personalViewer),
+                registry.getViewers(PC_ID)
+        );
+
+        var captor = org.mockito.ArgumentCaptor.forClass(
+                org.springframework.web.socket.TextMessage.class
+        );
+
+        verify(sender).send(
+                eq(agentSocket),
+                captor.capture()
+        );
+
+        JsonNode closeCommand = objectMapper.readTree(
+                captor.getValue().getPayload()
+        );
+
+        assertEquals(
+                "webrtc_signal_close",
+                closeCommand.get("type").asString()
+        );
+
+        assertEquals(
+                teacherConnectionId,
+                closeCommand.get("viewerId").asString()
+        );
+
+        var signal = objectMapper.createObjectNode()
+                .put("type", "list");
+
+        assertFalse(realSignalling.fromViewer(
+                teacherViewer,
+                teacherConnectionId,
+                signal
+        ));
+
+        assertNull(realSignalling.open(
+                teacherViewer,
+                PC_ID
+        ));
+
+        assertTrue(realSignalling.fromViewer(
+                personalViewer,
+                personalConnectionId,
+                signal
+        ));
+
+        var agentResponse = objectMapper.createObjectNode();
+
+        agentResponse.put("viewerId", teacherConnectionId);
+        agentResponse.set("payload", signal);
+
+        assertFalse(realSignalling.fromAgent(
+                agentSocket, agentResponse));
+
+        agentResponse.put("viewerId", personalConnectionId);
+
+        assertTrue(realSignalling.fromAgent(
+                agentSocket, agentResponse));
+    }
+
+    @Test
+    void signallingFailureDoesNotPreserveRevokedAuthorization() throws Exception {
+        var student = openEducationWatch(
+                "student-1", "first@example.test", 100L);
+
+        doThrow(new IllegalStateException("Test signalling failure"))
+                .when(signalling).closeForViewer(student);
+
+        revocation.onEducationWatchRevoked(
+                new EducationWatchRevokedEvent(
+                        100L, PC_ID, "first@example.test")
+        );
+
+        assertFalse(sessions.isWatchingPc(student.getId(), PC_ID));
+        assertNull(sessions.getWatchContext(student.getId(), PC_ID));
+        assertTrue(registry.getViewers(PC_ID).isEmpty());
+
+        verify(signalling).closeForViewer(student);
+    }
 }

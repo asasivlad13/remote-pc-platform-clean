@@ -411,6 +411,32 @@ public class ClientSessionService {
                 );
     }
 
+    public record WatchContext(
+            String profile,
+            String username,
+            Long educationSessionId
+    ) {
+    }
+
+    public synchronized WatchContext getWatchContext(String sessionId, Long pcId) {
+        if (!isWatchingPc(sessionId, pcId)) {
+            return null;
+        }
+
+        String profile = sessionProfiles.get(sessionId);
+        String username = sessionUsernames.get(sessionId);
+
+        if (profile == null || username == null) {
+            return null;
+        }
+
+        return new WatchContext(
+                profile,
+                username,
+                sessionEducationIds.get(sessionId)
+        );
+    }
+
     public String getProfile(
             String sessionId
     ) {
@@ -449,15 +475,43 @@ public class ClientSessionService {
      * Revoke only a viewer whose currently active watch belongs to this education session.
      * Synchronizes with handleWatch to avoid revoking a newly replaced watch.
      */
-    public synchronized boolean revokeEducationViewer(
+    public synchronized int revokeEducationViewers(
+            Long educationSessionId,
+            Long pcId,
+            String viewerUsername,
+            ClientViewerRegistry viewerRegistry,
+            Consumer<WebSocketSession> closeSignalling
+    ) {
+        int revoked = 0;
+
+        for (WebSocketSession viewer : viewerRegistry.getViewers(pcId)) {
+            if (revokeEducationViewer(
+                    viewer,
+                    educationSessionId,
+                    viewerUsername,
+                    closeSignalling
+            )) {
+                revoked++;
+            }
+        }
+
+        return revoked;
+    }
+
+    private boolean revokeEducationViewer(
             WebSocketSession viewer,
             Long educationSessionId,
+            String viewerUsername,
             Consumer<WebSocketSession> closeSignalling
     ) {
         if (viewer == null || educationSessionId == null || closeSignalling == null
-                || !educationSessionId.equals(sessionEducationIds.get(viewer.getId()))) {
+                || !isWatchingEducationSession(viewer.getId(), educationSessionId)
+                || (viewerUsername != null
+                    && !viewerUsername.equals(sessionUsernames.get(viewer.getId())))) {
             return false;
         }
+
+        sessionPcIds.remove(viewer.getId());
 
         try {
             closeSignalling.accept(viewer);
@@ -466,13 +520,17 @@ public class ClientSessionService {
                     viewer.getId(), ex);
         }
 
-        // Revoke server-side watch regardless of signalling delivery errors.
-        closeSession(viewer);
+        try {
+            closeSession(viewer);
+        } catch (RuntimeException ex) {
+            log.error("Unable to close education session history: sessionId={}",
+                    viewer.getId(), ex);
+        }
         if (viewer.isOpen()) {
             try {
                 webSocketMessageSender.send(viewer,
                         new TextMessage("{\"type\":\"watch_revoked\","
-                                + "\"message\":\"Учебная сессия завершена\"}"));
+                                + "\"message\":\"Доступ к учебной сессии отозван\"}"));
             } catch (IOException | RuntimeException ex) {
                 log.debug("Unable to notify revoked viewer: sessionId={}", viewer.getId(), ex);
             }

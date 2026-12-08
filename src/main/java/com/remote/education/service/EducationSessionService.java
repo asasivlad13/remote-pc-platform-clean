@@ -128,20 +128,30 @@ public class EducationSessionService {
     }
 
     @Transactional(readOnly = true)
-    public EducationSession getByCode(String sessionCode) {
+    public EducationSessionResponse getByCodeResponse(String username, String sessionCode) {
         EducationSession session = findSession(sessionCode);
-        initializeForResponse(session);
-        return session;
-    }
+        User user = findUser(username);
 
-    @Transactional(readOnly = true)
-    public EducationSessionResponse getByCodeResponse(String sessionCode) {
-        return toResponse(getByCode(sessionCode));
+        if (session.getTeacher().getId().equals(user.getId())) {
+            return toResponse(session);
+        }
+
+        EducationSessionParticipant participant = participantRepository
+                .findByEducationSessionAndStudent(session, user)
+                .filter(value ->
+                        value.getStatus() == EducationParticipantStatus.APPROVED
+                                || value.getStatus() == EducationParticipantStatus.WAITING)
+                .orElseThrow(() -> notFound(
+                        "EDUCATION_SESSION_NOT_FOUND",
+                        "Учебная сессия не найдена"));
+
+        return toStudentResponse(participant);
     }
 
     @Transactional
     public EducationSession finishSession(String username, String sessionCode) {
-        EducationSession session = findSession(sessionCode);
+        EducationSession session = educationSessionRepository.findBySessionCodeForUpdate(sessionCode)
+                .orElseThrow(() -> notFound("EDUCATION_SESSION_NOT_FOUND", "Учебная сессия не найдена"));
 
         if (session.getTeacher() == null || !session.getTeacher().getUsername().equals(username)) {
             throw forbidden("ONLY_TEACHER_CAN_FINISH_SESSION", "Только преподаватель может завершить эту сессию");
@@ -150,6 +160,32 @@ public class EducationSessionService {
         boolean newlyFinished = session.getStatus() != EducationSessionStatus.FINISHED;
         if (newlyFinished) {
             session.finish();
+
+            for (EducationSessionParticipant participant :
+                    participantRepository.findByEducationSessionOrderByJoinedAtAsc(session)) {
+
+                if (participant.isScreenShareActive()
+                        && participant.getScreenSharePcId() != null) {
+                    eventPublisher.publishEvent(new EducationWatchRevokedEvent(
+                            session.getId(),
+                            participant.getScreenSharePcId(),
+                            session.getTeacher().getUsername()
+                    ));
+                }
+
+                participant.setHasControl(false);
+                participant.setControlRequested(false);
+                participant.setControlGrantedAt(null);
+                participant.setControlRequestedAt(null);
+
+                participant.setScreenShareActive(false);
+                participant.setScreenShareRequested(false);
+                participant.setScreenSharePcId(null);
+                participant.setScreenShareRequestedAt(null);
+                participant.setScreenShareStartedAt(null);
+
+                participantRepository.save(participant);
+            }
         }
 
         EducationSession saved = educationSessionRepository.save(session);
@@ -193,11 +229,11 @@ public class EducationSessionService {
                                 EducationParticipantStatus.APPROVED
                         )
                 )
-                .map(EducationSessionParticipant::getEducationSession)
-                .filter(session -> session.getStatus() == EducationSessionStatus.ACTIVE)
-                .filter(session -> session.getTeacher() == null
-                        || !session.getTeacher().getId().equals(student.getId()))
-                .map(this::toResponse);
+                .filter(participant -> participant.getEducationSession().getStatus()
+                        == EducationSessionStatus.ACTIVE)
+                .filter(participant -> !participant.getEducationSession()
+                        .getTeacher().getId().equals(student.getId()))
+                .map(this::toStudentResponse);
     }
 
     private User findUser(String username) {
@@ -237,6 +273,36 @@ public class EducationSessionService {
         } while (educationSessionRepository.existsBySessionCode(code));
 
         return code;
+    }
+
+    private EducationSessionResponse toStudentResponse(EducationSessionParticipant participant) {
+        EducationSession session = participant.getEducationSession();
+
+        if (participant.getStatus() == EducationParticipantStatus.APPROVED
+                && session.getStatus() == EducationSessionStatus.ACTIVE) {
+            return toResponse(session);
+        }
+
+        return new EducationSessionResponse(
+                null,
+                session.getSessionCode(),
+                session.getTitle(),
+                session.getStatus().name(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                false,
+                false,
+                session.getCreatedAt(),
+                session.getFinishedAt()
+        );
     }
 
     private EducationSessionResponse toResponse(EducationSession session) {

@@ -118,6 +118,17 @@ public class WatchAuthorizationService {
                 }
                 educationSessionId = authorizedSessionId.get();
             }
+            case "education_teacher_view_student" -> {
+                Optional<Long> authorizedSessionId = authorizeEducationTeacher(
+                        user, pc, text(json, "educationCode"));
+
+                if (authorizedSessionId.isEmpty()) {
+                    log.warn("Watch denied: reason=EDUCATION_SCREEN_SHARE_ACCESS_DENIED");
+                    return Optional.empty();
+                }
+
+                educationSessionId = authorizedSessionId.get();
+            }
             case "support_operator_view_client" -> {
                 Optional<Long> authorizedSessionId = authorizeSupport(
                         user, pc, text(json, "supportCode"));
@@ -167,6 +178,31 @@ public class WatchAuthorizationService {
                 .orElse(false);
         return approved && session.getId() != null
                 ? Optional.of(session.getId()) : Optional.empty();
+    }
+
+    private Optional<Long> authorizeEducationTeacher(
+            User teacher,
+            Pc pc,
+            String educationCode
+    ) {
+        if (educationCode == null || pc.getUser() == null) {
+            return Optional.empty();
+        }
+
+        return educationSessions.findBySessionCode(educationCode)
+                .filter(session ->
+                        session.getStatus() == EducationSessionStatus.ACTIVE
+                                && Boolean.TRUE.equals(session.getAllowStudentScreenShare())
+                                && session.getTeacher().getId().equals(teacher.getId()))
+                .filter(session ->
+                        participants.findByEducationSessionAndStudent(
+                                        session, pc.getUser())
+                                .map(participant ->
+                                        participant.getStatus() == EducationParticipantStatus.APPROVED
+                                                && participant.isScreenShareActive()
+                                                && pc.getId().equals(participant.getScreenSharePcId()))
+                                .orElse(false))
+                .map(EducationSession::getId);
     }
 
     private Optional<Long> authorizeSupport(User operator, Pc pc, String supportCode) {

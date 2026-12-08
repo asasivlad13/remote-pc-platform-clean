@@ -1,5 +1,7 @@
 package com.remote.education.controller;
 
+import com.remote.education.dto.ScreenShareRequest;
+
 import com.remote.core.service.CurrentUserService;
 import com.remote.education.dto.ControlRequest;
 import com.remote.education.dto.EducationParticipantResponse;
@@ -108,10 +110,10 @@ public class EducationParticipantController {
     }
 
     @PostMapping("/screen-share/request")
-    public EducationParticipantResponse requestScreenShare(@Valid @RequestBody ControlRequest request,
+    public EducationParticipantResponse requestScreenShare(@Valid @RequestBody ScreenShareRequest request,
                                                            HttpServletRequest httpRequest) {
         String username = currentUserService.extractUsername(httpRequest);
-        return educationScreenShareService.requestScreenShareResponse(username, request.sessionCode());
+        return educationScreenShareService.requestScreenShareResponse(username, request.sessionCode(), request.pcId());
     }
 
     @PostMapping("/{participantId}/screen-share/grant")

@@ -280,11 +280,13 @@ export async function revokeEducationControl(
 
 export async function requestEducationScreenShare(
     sessionCode: string,
+    pcId: number,
 ): Promise<EducationParticipantResponse> {
     return postJson<EducationParticipantResponse>(
         `${getApiBaseUrl()}/api/education/participants/screen-share/request`,
         {
             sessionCode,
+            pcId,
         },
         "Не удалось запросить демонстрацию экрана",
     );

@@ -1,4 +1,11 @@
 package com.remote.websocket.client.service;
 
-/** A committed education session must no longer have active student viewers. */
-public record EducationWatchRevokedEvent(Long educationSessionId, Long pcId) {}
+public record EducationWatchRevokedEvent(
+        Long educationSessionId,
+        Long pcId,
+        String viewerUsername
+) {
+    public EducationWatchRevokedEvent(Long educationSessionId, Long pcId) {
+        this(educationSessionId, pcId, null);
+    }
+}

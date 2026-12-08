@@ -220,21 +220,22 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
         if ("remote_file_list".equals(type)
                 || "remote_file_download".equals(type)) {
             Long pcId = parsePcId(json);
-            if (!isAuthorizedPc(session, pcId)) {
+            var watch = clientSessionService.getWatchContext(session.getId(), pcId);
+
+            if (watch == null) {
                 sendDenied(session, "file_denied", "No authorized watch for this PC");
                 return;
             }
 
-            String profile = clientSessionService.getProfile(session.getId());
-            String username = clientSessionService.getUsername(session.getId());
-
             if ("remote_file_list".equals(type)) {
                 remoteFileWebSocketService.handleRemoteFileList(
-                        session, json, profile, username
+                        session, json, watch.profile(), watch.username(),
+                        watch.educationSessionId()
                 );
             } else {
                 remoteFileWebSocketService.handleRemoteFileDownload(
-                        session, json, profile, username
+                        session, json, watch.profile(), watch.username(),
+                        watch.educationSessionId()
                 );
             }
             return;
@@ -283,22 +284,15 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
         }
 
         String action = actionNode.asString();
-        if (!isAuthorizedPc(session, pcId)) {
+        var watch = clientSessionService.getWatchContext(session.getId(), pcId);
+
+        if (watch == null) {
             sendDenied(session, "command_denied", "No authorized watch for this PC");
             return;
         }
 
-        String profile =
-                normalizeConnectionProfile(
-                        clientSessionService.getProfile(
-                                session.getId()
-                        )
-                );
-
-        String username =
-                clientSessionService.getUsername(
-                        session.getId()
-                );
+        String profile = watch.profile();
+        String username = watch.username();
 
         boolean allowed =
                 commandAuthorizationService.isAllowed(
@@ -306,6 +300,7 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
                         action,
                         username,
                         pcId,
+                        watch.educationSessionId(),
                         json
                 );
 
@@ -327,16 +322,10 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
             );
 
             log.warn(
-                    "Command denied: profile={}, action={}, username={}, educationCode={}, supportCode={}, sessionId={}",
+                    "Command denied: profile={}, action={}, username={}, sessionId={}",
                     profile,
                     action,
                     username,
-                    json.has("educationCode")
-                            ? json.get("educationCode").asString()
-                            : "none",
-                    json.has("supportCode")
-                            ? json.get("supportCode").asString()
-                            : "none",
                     session.getId()
             );
 

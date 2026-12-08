@@ -18,6 +18,7 @@ import {
     leaveEducationSession,
     requestEducationControl,
     requestEducationScreenShare,
+    stopMyEducationScreenShare,
     sendEducationChatMessage,
 } from "../features/education/educationApi";
 import {
@@ -37,6 +38,8 @@ import { EducationStreamPanel } from "../features/education/components/Education
 import { EducationFilesModal } from "../features/education/components/EducationFilesModal";
 import { useRemoteSocket } from "../features/remote/useRemoteSocket";
 import { getUserDisplayName } from "../features/profile/userDisplayName";
+import { getMyPcs } from "../features/pcs/pcApi";
+import type { PcDetailsResponse } from "../features/pcs/pcTypes";
 
 export function EducationStudentPage() {
     const navigate = useNavigate();
@@ -58,6 +61,12 @@ export function EducationStudentPage() {
     const [filesModalOpen, setFilesModalOpen] = useState(false);
     const [sessionEnded, setSessionEnded] = useState(false);
     const [teacherScreenVisible, setTeacherScreenVisible] = useState(false);
+    const [sharePcs, setSharePcs] = useState<PcDetailsResponse[]>([]);
+    const [sharePcId, setSharePcId] = useState("");
+    const [sharePcsLoading, setSharePcsLoading] = useState(false);
+    const [sharePcsError, setSharePcsError] = useState("");
+    const [sharePcsRefresh, setSharePcsRefresh] = useState(0);
+    const [shareActionLoading, setShareActionLoading] = useState(false);
 
     // Главное изменение: разрешение управления есть, но студент сам выбирает режим.
     const [controlModeEnabled, setControlModeEnabled] = useState(false);
@@ -75,6 +84,19 @@ export function EducationStudentPage() {
     const controlAllowed = isControlAllowed(myParticipant);
     const controlRequested = isControlRequested(myParticipant) && !controlAllowed;
     const activeControlEnabled = controlAllowed && controlModeEnabled;
+
+    const shareActive = myParticipant?.screenShareActive === true;
+    const shareRequested = myParticipant?.screenShareRequested === true;
+
+    const canRequestShare =
+        !sessionEnded &&
+        session?.status === "ACTIVE" &&
+        session?.allowStudentScreenShare === true &&
+        myParticipant?.status === "APPROVED";
+
+    const selectedSharePc = sharePcs.find(
+        (pc) => String(pc.id) === sharePcId
+    );
 
     useEffect(() => {
         void loadData();
@@ -111,6 +133,58 @@ export function EducationStudentPage() {
             setControlModeEnabled(false);
         }
     }, [controlAllowed, controlModeEnabled]);
+
+    useEffect(() => {
+        if (!canRequestShare) {
+            setSharePcs([]);
+            setSharePcId("");
+            setSharePcsLoading(false);
+            setSharePcsError("");
+            return;
+        }
+
+        let mounted = true;
+
+        setSharePcsLoading(true);
+        setSharePcsError("");
+
+        getMyPcs()
+            .then((pcs) => {
+                if (!mounted) {
+                    return;
+                }
+
+                const onlinePcs = pcs.filter(
+                    (pc) => pc.status === "ONLINE"
+                        && Number.isSafeInteger(pc.id)
+                        && pc.id > 0
+                );
+
+                setSharePcs(onlinePcs);
+
+                setSharePcId((current) =>
+                    onlinePcs.some((pc) => String(pc.id) === current)
+                        ? current
+                        : ""
+                );
+            })
+            .catch(() => {
+                if (mounted) {
+                    setSharePcs([]);
+                    setSharePcId("");
+                    setSharePcsError("Не удалось загрузить компьютеры");
+                }
+            })
+            .finally(() => {
+                if (mounted) {
+                    setSharePcsLoading(false);
+                }
+            });
+
+        return () => {
+            mounted = false;
+        };
+    }, [sessionCode, canRequestShare, sharePcsRefresh]);
 
     async function loadData(showLoading = true) {
         if (!sessionCode) {
@@ -206,23 +280,77 @@ export function EducationStudentPage() {
     }
 
     async function requestScreenShare() {
+        if (shareActionLoading || sharePcsLoading
+            || !canRequestShare || shareActive || shareRequested) {
+            return;
+        }
+
+        if (!selectedSharePc) {
+            showNotice("Выберите компьютер для демонстрации");
+            return;
+        }
+
         try {
-            await requestEducationScreenShare(sessionCode);
+            setShareActionLoading(true);
+
+            const result = await requestEducationScreenShare(
+                sessionCode,
+                selectedSharePc.id
+            );
+
+            setMyParticipant(result);
+
             showNotice("Запрос на демонстрацию экрана отправлен преподавателю");
+
             await loadData(false);
         } catch (e) {
             showNotice(e instanceof Error ? e.message : "Не удалось запросить демонстрацию экрана");
+        } finally {
+            setShareActionLoading(false);
+        }
+    }
+
+    async function stopScreenShare() {
+        if (shareActionLoading) {
+            return;
+        }
+
+        try {
+            setShareActionLoading(true);
+
+            const result = await stopMyEducationScreenShare(sessionCode);
+
+            setMyParticipant(result);
+            setSharePcId("");
+
+            showNotice(
+                shareActive
+                    ? "Разрешение на демонстрацию отозвано"
+                    : "Запрос на демонстрацию отменён"
+            );
+
+            await loadData(false);
+        } catch (e) {
+            showNotice(e instanceof Error ? e.message : "Не удалось остановить демонстрацию");
+        } finally {
+            setShareActionLoading(false);
         }
     }
 
     async function leaveSession() {
-        try {
-            await leaveEducationSession(sessionCode);
-        } catch {
-            // даже если backend не ответил, уводим пользователя на рабочий стол
+        if (shareActionLoading) {
+            return;
         }
 
-        navigate("/pcs");
+        try {
+            setShareActionLoading(true);
+            await leaveEducationSession(sessionCode);
+            navigate("/pcs");
+        } catch (e) {
+            showNotice(e instanceof Error ? e.message : "Не удалось выйти из учебной сессии. Повторите попытку.");
+        } finally {
+            setShareActionLoading(false);
+        }
     }
 
     function changeQuality(resolution: string) {
@@ -371,18 +499,100 @@ export function EducationStudentPage() {
                                         </div>
                                     )}
 
-                                    <button
-                                        type="button"
-                                        onClick={requestScreenShare}
-                                        className="inline-flex h-14 items-center justify-center gap-3 rounded-2xl border border-blue-200 bg-white px-6 text-sm font-black text-slate-800 shadow-sm transition hover:bg-blue-50 hover:text-blue-700"
-                                    >
-                                        <Share2 size={20} />
-                                        Показать экран
-                                    </button>
+                                    {(canRequestShare || shareActive || shareRequested) && (
+                                        <div className="grid gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                                            <div className="flex items-center gap-2 text-sm font-black text-slate-800">
+                                                <Share2 size={18} />
+                                                Демонстрация своего экрана
+                                            </div>
+
+                                            {shareActive || shareRequested ? (
+                                                <>
+                                                    <span className={
+                                                        shareActive
+                                                            ? "text-sm font-bold text-emerald-700"
+                                                            : "text-sm font-bold text-amber-700"
+                                                    }>
+                                                        {shareActive
+                                                            ? "Демонстрация разрешена"
+                                                            : "Ожидается подтверждение преподавателя"}
+                                                    </span>
+
+                                                    <button
+                                                        type="button"
+                                                        onClick={stopScreenShare}
+                                                        disabled={shareActionLoading}
+                                                        className="rounded-xl border border-red-200 bg-white px-4 py-3 text-sm font-black text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                                                    >
+                                                        {shareActive
+                                                            ? "Остановить демонстрацию"
+                                                            : "Отменить запрос"}
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <select
+                                                            aria-label="Компьютер для демонстрации"
+                                                            value={sharePcId}
+                                                            onChange={(event) => setSharePcId(event.target.value)}
+                                                            disabled={shareActionLoading || sharePcsLoading}
+                                                            className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm font-bold text-slate-800 disabled:opacity-50"
+                                                        >
+                                                            <option value="">
+                                                                {sharePcsLoading
+                                                                    ? "Загрузка..."
+                                                                    : "Выберите компьютер"}
+                                                            </option>
+
+                                                            {sharePcs.map((pc) => (
+                                                                <option key={pc.id} value={String(pc.id)}>
+                                                                    {pc.name}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setSharePcsRefresh((value) => value + 1)}
+                                                            disabled={shareActionLoading || sharePcsLoading}
+                                                            className="rounded-xl border border-slate-300 bg-white px-3 py-3 text-xs font-black text-slate-600 disabled:opacity-50"
+                                                        >
+                                                            Обновить
+                                                        </button>
+                                                    </div>
+
+                                                    {sharePcsError ? (
+                                                        <span className="text-xs font-bold text-red-600">
+                                                            {sharePcsError}
+                                                        </span>
+                                                    ) : !sharePcsLoading && sharePcs.length === 0 ? (
+                                                        <span className="text-xs font-bold text-slate-500">
+                                                            Нет подключённых компьютеров
+                                                        </span>
+                                                    ) : null}
+
+                                                    <p className="text-xs text-slate-600">
+                                                        После подтверждения преподаватель сможет просматривать экран выбранного компьютера.
+                                                    </p>
+
+                                                    <button
+                                                        type="button"
+                                                        onClick={requestScreenShare}
+                                                        disabled={!selectedSharePc || shareActionLoading || sharePcsLoading}
+                                                        className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-black text-white transition hover:bg-blue-700 disabled:opacity-50"
+                                                    >
+                                                        Запросить демонстрацию
+                                                    </button>
+                                                </>
+                                            )}
+                                        </div>
+                                    )}
 
                                     <button
                                         type="button"
                                         onClick={leaveSession}
+                                        disabled={shareActionLoading}
                                         className="inline-flex h-14 items-center justify-center gap-3 rounded-2xl border border-red-200 bg-white px-6 text-sm font-black text-red-600 shadow-sm transition hover:bg-red-50"
                                     >
                                         <LogOut size={20} />

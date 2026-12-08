@@ -10,6 +10,8 @@ import com.remote.education.model.EducationSessionParticipant;
 import com.remote.education.model.EducationSessionStatus;
 import com.remote.education.repository.EducationSessionParticipantRepository;
 import com.remote.education.repository.EducationSessionRepository;
+import com.remote.websocket.client.service.EducationWatchRevokedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,15 +29,18 @@ public class EducationParticipantService {
     private final EducationSessionParticipantRepository participantRepository;
     private final UserRepository userRepository;
     private final EducationSessionEventService eventService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public EducationParticipantService(EducationSessionRepository sessionRepository,
                                        EducationSessionParticipantRepository participantRepository,
                                        UserRepository userRepository,
-                                       EducationSessionEventService eventService) {
+                                       EducationSessionEventService eventService,
+                                       ApplicationEventPublisher eventPublisher) {
         this.sessionRepository = sessionRepository;
         this.participantRepository = participantRepository;
         this.userRepository = userRepository;
         this.eventService = eventService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -53,11 +58,8 @@ public class EducationParticipantService {
     public EducationSessionParticipant joinSession(String username,
                                                    String sessionCode,
                                                    String displayName) {
-        EducationSession session = findSessionByCode(sessionCode);
-
-        if (session.getStatus() != EducationSessionStatus.ACTIVE) {
-            throw conflict("EDUCATION_SESSION_NOT_ACTIVE", "Учебная сессия уже не активна");
-        }
+        EducationSession session = findSessionByCodeForUpdate(sessionCode);
+        requireActiveSession(session);
 
         User student = findUser(username);
 
@@ -79,6 +81,8 @@ public class EducationParticipantService {
             checkStudentLimit(session);
         }
 
+        revokeApprovedParticipantWatch(participant);
+
         participant.setDisplayName(resolveDisplayName(displayName, username));
         participant.setStatus(EducationParticipantStatus.WAITING);
         participant.setHasControl(false);
@@ -87,6 +91,7 @@ public class EducationParticipantService {
         participant.setControlGrantedAt(null);
         participant.setScreenShareRequested(false);
         participant.setScreenShareActive(false);
+        participant.setScreenSharePcId(null);
         participant.setScreenShareRequestedAt(null);
         participant.setScreenShareStartedAt(null);
         participant.setApprovedAt(null);
@@ -155,6 +160,18 @@ public class EducationParticipantService {
             throw forbidden("ONLY_TEACHER_CAN_APPROVE_PARTICIPANT", "Только преподаватель может принять участника");
         }
 
+        requireActiveSession(session);
+
+        if (participant.getStatus() == EducationParticipantStatus.APPROVED) {
+            return participant;
+        }
+
+        if (participant.getStatus() != EducationParticipantStatus.WAITING) {
+            throw conflict("EDUCATION_PARTICIPANT_NOT_WAITING", "Участник не ожидает подтверждения");
+        }
+
+        checkStudentLimit(session);
+
         participant.setStatus(EducationParticipantStatus.APPROVED);
         participant.setApprovedAt(Instant.now());
         participant.setLastActivityAt(Instant.now());
@@ -180,11 +197,16 @@ public class EducationParticipantService {
             throw forbidden("ONLY_TEACHER_CAN_REJECT_PARTICIPANT", "Только преподаватель может отклонить участника");
         }
 
+        requireActiveSession(session);
+
+        revokeApprovedParticipantWatch(participant);
+
         participant.setStatus(EducationParticipantStatus.REJECTED);
         participant.setControlRequested(false);
         participant.setHasControl(false);
         participant.setScreenShareRequested(false);
         participant.setScreenShareActive(false);
+        participant.setScreenSharePcId(null);
         participant.setScreenShareRequestedAt(null);
         participant.setScreenShareStartedAt(null);
         participant.setLastActivityAt(Instant.now());
@@ -204,7 +226,7 @@ public class EducationParticipantService {
     @Transactional
     public EducationSessionParticipant getMyParticipantStatusBySessionCode(String username, String sessionCode) {
         User student = findUser(username);
-        EducationSession session = findSessionByCode(sessionCode);
+        EducationSession session = findSessionByCodeForUpdate(sessionCode);
         EducationSessionParticipant participant = findParticipant(session, student);
 
         participant.setLastActivityAt(Instant.now());
@@ -215,8 +237,10 @@ public class EducationParticipantService {
     @Transactional
     public Map<String, Object> leaveSession(String username, String sessionCode) {
         User student = findUser(username);
-        EducationSession session = findSessionByCode(sessionCode);
+        EducationSession session = findSessionByCodeForUpdate(sessionCode);
         EducationSessionParticipant participant = findParticipant(session, student);
+
+        revokeApprovedParticipantWatch(participant);
 
         participant.setStatus(EducationParticipantStatus.LEFT);
         participant.setHasControl(false);
@@ -225,6 +249,7 @@ public class EducationParticipantService {
         participant.setControlGrantedAt(null);
         participant.setScreenShareRequested(false);
         participant.setScreenShareActive(false);
+        participant.setScreenSharePcId(null);
         participant.setScreenShareRequestedAt(null);
         participant.setScreenShareStartedAt(null);
         participant.setLastActivityAt(Instant.now());
@@ -239,6 +264,37 @@ public class EducationParticipantService {
         );
 
         return toMap(saved);
+    }
+
+    private void revokeApprovedParticipantWatch(
+            EducationSessionParticipant participant
+    ) {
+        if (participant.getStatus() != EducationParticipantStatus.APPROVED) {
+            return;
+        }
+
+        EducationSession session = participant.getEducationSession();
+
+        eventPublisher.publishEvent(new EducationWatchRevokedEvent(
+                session.getId(),
+                session.getTeacherPc().getId(),
+                participant.getStudent().getUsername()
+        ));
+
+        if (participant.isScreenShareActive()
+                && participant.getScreenSharePcId() != null) {
+            eventPublisher.publishEvent(new EducationWatchRevokedEvent(
+                    session.getId(),
+                    participant.getScreenSharePcId(),
+                    session.getTeacher().getUsername()
+            ));
+        }
+    }
+
+    private void requireActiveSession(EducationSession session) {
+        if (session.getStatus() != EducationSessionStatus.ACTIVE) {
+            throw conflict("EDUCATION_SESSION_NOT_ACTIVE", "Учебная сессия уже не активна");
+        }
     }
 
     private void checkStudentLimit(EducationSession session) {
@@ -258,7 +314,12 @@ public class EducationParticipantService {
     }
 
     private EducationSession findSessionById(Long sessionId) {
-        return sessionRepository.findById(sessionId)
+        return sessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> notFound("EDUCATION_SESSION_NOT_FOUND", "Учебная сессия не найдена"));
+    }
+
+    private EducationSession findSessionByCodeForUpdate(String sessionCode) {
+        return sessionRepository.findBySessionCodeForUpdate(sessionCode)
                 .orElseThrow(() -> notFound("EDUCATION_SESSION_NOT_FOUND", "Учебная сессия не найдена"));
     }
 
@@ -273,6 +334,11 @@ public class EducationParticipantService {
     }
 
     private EducationSessionParticipant findParticipantById(Long participantId) {
+        Long sessionId = participantRepository.findSessionIdByParticipantId(participantId)
+                .orElseThrow(() -> notFound("EDUCATION_PARTICIPANT_NOT_FOUND", "Участник не найден"));
+
+        findSessionById(sessionId);
+
         return participantRepository.findWithDetailsById(participantId)
                 .orElseThrow(() -> notFound("EDUCATION_PARTICIPANT_NOT_FOUND", "Участник не найден"));
     }

@@ -56,7 +56,8 @@ public class RemoteFileWebSocketService {
             WebSocketSession session,
             JsonNode json,
             String profile,
-            String username
+            String username,
+            Long educationSessionId
     ) throws IOException {
         if (!json.has("pcId")) {
             sendError(
@@ -84,6 +85,7 @@ public class RemoteFileWebSocketService {
                 profile,
                 username,
                 pcId,
+                educationSessionId,
                 json
         )) {
             sendError(
@@ -127,7 +129,8 @@ public class RemoteFileWebSocketService {
             WebSocketSession session,
             JsonNode json,
             String profile,
-            String username
+            String username,
+            Long educationSessionId
     ) throws IOException {
         if (!json.has("pcId") || !json.has("path")) {
             sendError(
@@ -153,6 +156,7 @@ public class RemoteFileWebSocketService {
                 profile,
                 username,
                 pcId,
+                educationSessionId,
                 json
         )) {
             sendError(
@@ -245,6 +249,7 @@ public class RemoteFileWebSocketService {
             String profile,
             String username,
             Long pcId,
+            Long educationSessionId,
             JsonNode json
     ) {
         if (PROFILE_PERSONAL.equals(profile)) {
@@ -252,17 +257,11 @@ public class RemoteFileWebSocketService {
         }
 
         if (PROFILE_EDUCATION_STUDENT.equals(profile)) {
-            String educationCode =
-                    json.has("educationCode")
-                            ? json.get("educationCode").asString()
-                            : null;
-
-            return educationCode != null
-                    && !educationCode.isBlank()
-                    && !"unknown".equals(username)
-                    && educationControlService.hasControlInSession(
+            return educationControlService.hasAuthorizedControl(
                     username,
-                    educationCode
+                    educationSessionId,
+                    pcId,
+                    true
             );
         }
 
