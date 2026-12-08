@@ -35,21 +35,33 @@ public class RemoteFileWebSocketService {
     private final WebSocketMessageSender webSocketMessageSender;
     private final ObjectMapper objectMapper;
 
-    private final Map<String, WebSocketSession> requestOwners =
+    private final ClientSessionService clientSessionService;
+
+    private final Map<String, FileRequestOwner> requestOwners =
             new ConcurrentHashMap<>();
+
+    private record FileRequestOwner(
+            WebSocketSession session,
+            Long pcId,
+            String clientRequestId,
+            ClientSessionService.WatchContext watch
+    ) {
+    }
 
     public RemoteFileWebSocketService(
             @Lazy AgentWebSocketHandler agentWebSocketHandler,
             EducationControlService educationControlService,
             SupportSessionService supportSessionService,
             WebSocketMessageSender webSocketMessageSender,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ClientSessionService clientSessionService
     ) {
         this.agentWebSocketHandler = agentWebSocketHandler;
         this.educationControlService = educationControlService;
         this.supportSessionService = supportSessionService;
         this.webSocketMessageSender = webSocketMessageSender;
         this.objectMapper = objectMapper;
+        this.clientSessionService = clientSessionService;
     }
 
     public void handleRemoteFileList(
@@ -57,7 +69,8 @@ public class RemoteFileWebSocketService {
             JsonNode json,
             String profile,
             String username,
-            Long educationSessionId
+            Long educationSessionId,
+            Long supportSessionId
     ) throws IOException {
         if (!json.has("pcId")) {
             sendError(
@@ -86,7 +99,7 @@ public class RemoteFileWebSocketService {
                 username,
                 pcId,
                 educationSessionId,
-                json
+                supportSessionId
         )) {
             sendError(
                     session,
@@ -96,10 +109,21 @@ public class RemoteFileWebSocketService {
             return;
         }
 
-        requestOwners.put(
+        String internalRequestId = UUID.randomUUID().toString();
+
+        FileRequestOwner owner = new FileRequestOwner(
+                session,
+                pcId,
                 requestId,
-                session
+                new ClientSessionService.WatchContext(
+                        profile,
+                        username,
+                        educationSessionId,
+                        supportSessionId
+                )
         );
+
+        requestOwners.put(internalRequestId, owner);
 
         ObjectNode command =
                 objectMapper.createObjectNode();
@@ -111,7 +135,7 @@ public class RemoteFileWebSocketService {
 
         command.put(
                 "requestId",
-                requestId
+                internalRequestId
         );
 
         command.put(
@@ -119,10 +143,15 @@ public class RemoteFileWebSocketService {
                 path
         );
 
-        agentWebSocketHandler.sendCommandToAgent(
-                pcId,
-                command
-        );
+        try {
+            agentWebSocketHandler.sendCommandToAgent(
+                    pcId,
+                    command
+            );
+        } catch (IOException | RuntimeException exception) {
+            requestOwners.remove(internalRequestId, owner);
+            throw exception;
+        }
     }
 
     public void handleRemoteFileDownload(
@@ -130,7 +159,8 @@ public class RemoteFileWebSocketService {
             JsonNode json,
             String profile,
             String username,
-            Long educationSessionId
+            Long educationSessionId,
+            Long supportSessionId
     ) throws IOException {
         if (!json.has("pcId") || !json.has("path")) {
             sendError(
@@ -157,7 +187,7 @@ public class RemoteFileWebSocketService {
                 username,
                 pcId,
                 educationSessionId,
-                json
+                supportSessionId
         )) {
             sendError(
                     session,
@@ -167,10 +197,21 @@ public class RemoteFileWebSocketService {
             return;
         }
 
-        requestOwners.put(
+        String internalRequestId = UUID.randomUUID().toString();
+
+        FileRequestOwner owner = new FileRequestOwner(
+                session,
+                pcId,
                 requestId,
-                session
+                new ClientSessionService.WatchContext(
+                        profile,
+                        username,
+                        educationSessionId,
+                        supportSessionId
+                )
         );
+
+        requestOwners.put(internalRequestId, owner);
 
         ObjectNode command =
                 objectMapper.createObjectNode();
@@ -182,7 +223,7 @@ public class RemoteFileWebSocketService {
 
         command.put(
                 "requestId",
-                requestId
+                internalRequestId
         );
 
         command.put(
@@ -190,57 +231,112 @@ public class RemoteFileWebSocketService {
                 path
         );
 
-        agentWebSocketHandler.sendCommandToAgent(
-                pcId,
-                command
-        );
+        try {
+            agentWebSocketHandler.sendCommandToAgent(
+                    pcId,
+                    command
+            );
+        } catch (IOException | RuntimeException exception) {
+            requestOwners.remove(internalRequestId, owner);
+            throw exception;
+        }
     }
 
     public void forwardRemoteFileMessage(
+            Long pcId,
             JsonNode json
     ) throws IOException {
-        String requestId =
-                json.has("requestId")
-                        ? json.get("requestId").asString()
-                        : null;
-
-        if (requestId == null || requestId.isBlank()) {
+        if (pcId == null || json == null || !json.isObject()) {
             return;
         }
 
-        WebSocketSession owner =
-                requestOwners.get(requestId);
+        JsonNode requestNode = json.get("requestId");
 
-        if (owner == null || !owner.isOpen()) {
-            requestOwners.remove(requestId);
+        if (requestNode == null || !requestNode.isTextual()) {
             return;
         }
 
-        webSocketMessageSender.send(
-                owner,
-                new TextMessage(
-                        objectMapper.writeValueAsString(json)
-                )
+        String requestId = requestNode.asString();
+
+        if (requestId.isBlank()) {
+            return;
+        }
+
+        FileRequestOwner owner = requestOwners.get(requestId);
+
+        if (owner == null || !pcId.equals(owner.pcId())) {
+            return;
+        }
+
+        if (!owner.session().isOpen()) {
+            requestOwners.remove(requestId, owner);
+            return;
+        }
+
+        var currentWatch = clientSessionService.getWatchContext(
+                owner.session().getId(),
+                owner.pcId()
         );
 
-        String type =
-                json.has("type")
-                        ? json.get("type").asString()
-                        : "";
+        if (!owner.watch().equals(currentWatch)) {
+            requestOwners.remove(requestId, owner);
+            return;
+        }
 
-        if (MESSAGE_REMOTE_FILE_LIST_RESULT.equals(type)
-                || MESSAGE_REMOTE_FILE_DOWNLOAD_COMPLETE.equals(type)
-                || MESSAGE_REMOTE_FILE_ERROR.equals(type)) {
+        if (!isAccessAllowed(
+                currentWatch.profile(),
+                currentWatch.username(),
+                owner.pcId(),
+                currentWatch.educationSessionId(),
+                currentWatch.supportSessionId()
+        )) {
+            if (requestOwners.remove(requestId, owner)) {
+                sendError(
+                        owner.session(),
+                        owner.clientRequestId(),
+                        "Доступ к файлам удалённого ПК отозван"
+                );
+            }
+            return;
+        }
 
-            requestOwners.remove(requestId);
+        if (requestOwners.get(requestId) != owner) {
+            return;
+        }
+
+        ObjectNode response = (ObjectNode) json.deepCopy();
+        response.put("requestId", owner.clientRequestId());
+
+        String type = response.has("type")
+                ? response.get("type").asString()
+                : "";
+
+        boolean completed =
+                MESSAGE_REMOTE_FILE_LIST_RESULT.equals(type)
+                        || MESSAGE_REMOTE_FILE_DOWNLOAD_COMPLETE.equals(type)
+                        || MESSAGE_REMOTE_FILE_ERROR.equals(type);
+
+        try {
+            webSocketMessageSender.send(
+                    owner.session(),
+                    new TextMessage(
+                            objectMapper.writeValueAsString(response)
+                    )
+            );
+        } catch (IOException | RuntimeException exception) {
+            requestOwners.remove(requestId, owner);
+            throw exception;
+        } finally {
+            if (completed) {
+                requestOwners.remove(requestId, owner);
+            }
         }
     }
 
     public void removeOwnerSession(WebSocketSession session) {
         requestOwners.entrySet()
                 .removeIf(entry ->
-                        entry.getValue()
-                                .getId()
+                        entry.getValue().session().getId()
                                 .equals(session.getId())
                 );
     }
@@ -250,7 +346,7 @@ public class RemoteFileWebSocketService {
             String username,
             Long pcId,
             Long educationSessionId,
-            JsonNode json
+            Long supportSessionId
     ) {
         if (PROFILE_PERSONAL.equals(profile)) {
             return true;
@@ -266,17 +362,11 @@ public class RemoteFileWebSocketService {
         }
 
         if (PROFILE_SUPPORT_OPERATOR_VIEW_CLIENT.equals(profile)) {
-            String supportCode =
-                    json.has("supportCode")
-                            ? json.get("supportCode").asString()
-                            : null;
-
-            return supportCode != null
-                    && !supportCode.isBlank()
+            return supportSessionId != null
                     && !"unknown".equals(username)
                     && supportSessionService.hasOperatorControl(
                     username,
-                    supportCode,
+                    supportSessionId,
                     pcId
             );
         }

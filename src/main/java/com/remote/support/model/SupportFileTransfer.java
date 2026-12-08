@@ -73,6 +73,10 @@ public class SupportFileTransfer {
     @Column(nullable = false, length = 30)
     private SupportFileTransferStatus status = SupportFileTransferStatus.PENDING;
 
+    @Version
+    @Column(name = "decision_version", nullable = false, columnDefinition = "bigint default 0")
+    private long decisionVersion;
+
     @NotNull
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();

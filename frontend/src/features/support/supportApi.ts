@@ -101,11 +101,14 @@ export async function getSupportSession(
 
 export async function joinSupportSession(
     sessionCode: string,
+    pcId: number,
 ): Promise<SupportSessionResponse> {
     const response = await authFetch(
         `${getApiBaseUrl()}/api/support/sessions/${encodeURIComponent(sessionCode)}/join`,
         {
             method: "POST",
+            headers: getJsonHeaders(),
+            body: JSON.stringify({ pcId }),
         },
     );
 

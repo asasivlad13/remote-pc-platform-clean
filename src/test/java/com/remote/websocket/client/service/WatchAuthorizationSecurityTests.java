@@ -839,4 +839,251 @@ class WatchAuthorizationSecurityTests {
 
         verify(signalling).closeForViewer(student);
     }
+
+    @Test
+    void supportRevocationPreservesIndependentViewers() throws Exception {
+        var first = openSupportWatch("support-tab-1", 100L);
+        var second = openSupportWatch("support-tab-2", 100L);
+        var anotherSupport = openSupportWatch("another-support", 101L);
+
+        var education = openEducationWatch(
+                "education-viewer", "student@example.test", 100L
+        );
+
+        var personal = openWatch(
+                "personal-owner", authSessionId, futureExpiry()
+        );
+
+        assertEquals(
+                100L,
+                sessions.getWatchContext(first.getId(), PC_ID)
+                        .supportSessionId()
+        );
+
+        assertNull(
+                sessions.getWatchContext(first.getId(), PC_ID)
+                        .educationSessionId()
+        );
+
+        clearInvocations(signalling, sender);
+
+        revocation.onSupportWatchRevoked(
+                new SupportWatchRevokedEvent(100L, PC_ID)
+        );
+
+        assertFalse(sessions.isWatchingPc(first.getId(), PC_ID));
+        assertFalse(sessions.isWatchingPc(second.getId(), PC_ID));
+
+        assertNull(sessions.getWatchContext(first.getId(), PC_ID));
+        assertNull(sessions.getWatchContext(second.getId(), PC_ID));
+
+        assertTrue(sessions.isWatchingPc(anotherSupport.getId(), PC_ID));
+        assertTrue(sessions.isWatchingPc(education.getId(), PC_ID));
+        assertTrue(sessions.isWatchingPc(personal.getId(), PC_ID));
+
+        assertEquals(
+                Set.of(anotherSupport, education, personal),
+                registry.getViewers(PC_ID)
+        );
+
+        verify(signalling).closeForViewer(first);
+        verify(signalling).closeForViewer(second);
+        verifyNoMoreInteractions(signalling);
+
+        verify(sender).send(
+                eq(first),
+                any(org.springframework.web.socket.TextMessage.class)
+        );
+
+        verify(sender).send(
+                eq(second),
+                any(org.springframework.web.socket.TextMessage.class)
+        );
+
+        verifyNoMoreInteractions(sender);
+    }
+
+    @Test
+    void supportRevocationClosesOnlyMatchingRealSignallingBridge() throws Exception {
+        var operator = openSupportWatch("support-operator", 100L);
+
+        var personal = openWatch(
+                "personal-owner", authSessionId, futureExpiry()
+        );
+
+        var agentRegistry = mock(
+                com.remote.websocket.agent.service.AgentSessionRegistry.class
+        );
+
+        WebSocketSession agentSocket = mock(WebSocketSession.class);
+
+        when(agentSocket.getId()).thenReturn("agent-socket");
+        when(agentSocket.isOpen()).thenReturn(true);
+        when(agentRegistry.getByPcId(PC_ID)).thenReturn(agentSocket);
+
+        WebRtcSignallingService realSignalling =
+                new WebRtcSignallingService(
+                        sessions,
+                        agentRegistry,
+                        sender,
+                        objectMapper
+                );
+
+        ActiveWatchRevocationService realRevocation =
+                new ActiveWatchRevocationService(
+                        registry,
+                        sessions,
+                        realSignalling
+                );
+
+        String supportConnectionId =
+                realSignalling.open(operator, PC_ID);
+
+        String personalConnectionId =
+                realSignalling.open(personal, PC_ID);
+
+        assertNotNull(supportConnectionId);
+        assertNotNull(personalConnectionId);
+        assertNotEquals(supportConnectionId, personalConnectionId);
+
+        clearInvocations(sender);
+
+        realRevocation.onSupportWatchRevoked(
+                new SupportWatchRevokedEvent(100L, PC_ID)
+        );
+
+        assertFalse(sessions.isWatchingPc(operator.getId(), PC_ID));
+        assertTrue(sessions.isWatchingPc(personal.getId(), PC_ID));
+
+        assertEquals(
+                Set.of(personal),
+                registry.getViewers(PC_ID)
+        );
+
+        var captor = org.mockito.ArgumentCaptor.forClass(
+                org.springframework.web.socket.TextMessage.class
+        );
+
+        verify(sender).send(
+                eq(agentSocket),
+                captor.capture()
+        );
+
+        JsonNode closeCommand = objectMapper.readTree(
+                captor.getValue().getPayload()
+        );
+
+        assertEquals(
+                "webrtc_signal_close",
+                closeCommand.get("type").asString()
+        );
+
+        assertEquals(
+                supportConnectionId,
+                closeCommand.get("viewerId").asString()
+        );
+
+        var signal = objectMapper.createObjectNode()
+                .put("type", "list");
+
+        assertFalse(realSignalling.fromViewer(
+                operator, supportConnectionId, signal
+        ));
+
+        assertNull(realSignalling.open(operator, PC_ID));
+
+        assertTrue(realSignalling.fromViewer(
+                personal, personalConnectionId, signal
+        ));
+
+        var agentResponse = objectMapper.createObjectNode();
+
+        agentResponse.put("viewerId", supportConnectionId);
+        agentResponse.set("payload", signal);
+
+        assertFalse(realSignalling.fromAgent(
+                agentSocket, agentResponse
+        ));
+
+        agentResponse.put("viewerId", personalConnectionId);
+
+        assertTrue(realSignalling.fromAgent(
+                agentSocket, agentResponse
+        ));
+    }
+
+    @Test
+    void supportSignallingFailureDoesNotPreserveAuthorization() throws Exception {
+        var operator = openSupportWatch("support-operator", 100L);
+
+        doThrow(new IllegalStateException("Test support signalling failure"))
+                .when(signalling).closeForViewer(operator);
+
+        revocation.onSupportWatchRevoked(
+                new SupportWatchRevokedEvent(100L, PC_ID)
+        );
+
+        assertFalse(sessions.isWatchingPc(operator.getId(), PC_ID));
+        assertNull(sessions.getWatchContext(operator.getId(), PC_ID));
+        assertTrue(registry.getViewers(PC_ID).isEmpty());
+
+        verify(signalling).closeForViewer(operator);
+    }
+
+    private WebSocketSession openSupportWatch(
+            String socketId,
+            Long supportSessionId
+    ) throws Exception {
+        WebSocketSession socket = mock(WebSocketSession.class);
+
+        when(socket.getId()).thenReturn(socketId);
+        when(socket.isOpen()).thenReturn(true);
+
+        User operator = mock(User.class);
+
+        when(operator.getEmail())
+                .thenReturn("operator@example.test");
+
+        long historyId = nextHistoryId++;
+
+        RemoteSession history = mock(RemoteSession.class);
+
+        when(history.getId()).thenReturn(historyId);
+
+        when(repository.save(any(RemoteSession.class)))
+                .thenReturn(history);
+
+        when(repository.findById(historyId))
+                .thenReturn(Optional.of(history));
+
+        String profile = "support_operator_view_client";
+
+        when(watchAuthorization.authorize(
+                any(JsonNode.class),
+                eq(profile)
+        )).thenReturn(Optional.of(
+                new AuthorizedWatch(
+                        operator,
+                        pc,
+                        profile,
+                        null,
+                        supportSessionId,
+                        UUID.randomUUID(),
+                        futureExpiry()
+                )
+        ));
+
+        sessions.handleWatch(
+                socket,
+                objectMapper.createObjectNode()
+                        .put("pcId", PC_ID)
+                        .put("token", "test-token")
+                        .put("mode", "Control"),
+                profile
+        );
+
+        assertTrue(sessions.isWatchingPc(socketId, PC_ID));
+
+        return socket;
+    }
 }

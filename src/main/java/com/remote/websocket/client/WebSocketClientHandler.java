@@ -105,6 +105,7 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
         }
 
         if ("watch".equals(type)) {
+            remoteFileWebSocketService.removeOwnerSession(session);
             // A second watch replaces the previous authorization.
             webRtcSignallingService.closeForViewer(session);
             String profile =
@@ -230,12 +231,14 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
             if ("remote_file_list".equals(type)) {
                 remoteFileWebSocketService.handleRemoteFileList(
                         session, json, watch.profile(), watch.username(),
-                        watch.educationSessionId()
+                        watch.educationSessionId(),
+                        watch.supportSessionId()
                 );
             } else {
                 remoteFileWebSocketService.handleRemoteFileDownload(
                         session, json, watch.profile(), watch.username(),
-                        watch.educationSessionId()
+                        watch.educationSessionId(),
+                        watch.supportSessionId()
                 );
             }
             return;
@@ -263,9 +266,11 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
     }
 
     public void forwardRemoteFileMessage(
+            Long pcId,
             JsonNode json
     ) throws IOException {
         remoteFileWebSocketService.forwardRemoteFileMessage(
+                pcId,
                 json
         );
     }
@@ -301,6 +306,7 @@ public class WebSocketClientHandler extends TextWebSocketHandler {
                         username,
                         pcId,
                         watch.educationSessionId(),
+                        watch.supportSessionId(),
                         json
                 );
 

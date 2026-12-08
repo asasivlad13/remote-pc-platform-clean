@@ -5,6 +5,7 @@ import com.remote.core.model.User;
 import com.remote.core.repository.UserRepository;
 import com.remote.pc.model.Pc;
 import com.remote.pc.model.PcStatus;
+import com.remote.pc.repository.PcRepository;
 import com.remote.support.dto.SupportSessionResponse;
 import com.remote.support.model.SupportSession;
 import com.remote.support.model.SupportSessionStatus;
@@ -23,15 +24,18 @@ public class SupportSessionService {
 
     private final SupportSessionRepository supportSessionRepository;
     private final UserRepository userRepository;
+    private final PcRepository pcRepository;
     private final ApplicationEventPublisher eventPublisher;
 
     private final SecureRandom random = new SecureRandom();
 
     public SupportSessionService(SupportSessionRepository supportSessionRepository,
                                  UserRepository userRepository,
+                                 PcRepository pcRepository,
                                  ApplicationEventPublisher eventPublisher) {
         this.supportSessionRepository = supportSessionRepository;
         this.userRepository = userRepository;
+        this.pcRepository = pcRepository;
         this.eventPublisher = eventPublisher;
     }
 
@@ -53,8 +57,20 @@ public class SupportSessionService {
     }
 
     @Transactional(readOnly = true)
-    public SupportSessionResponse getByCode(String sessionCode) {
+    public SupportSessionResponse getByCode(String username, String sessionCode) {
+        User currentUser = findUser(username);
         SupportSession session = findSession(sessionCode);
+
+        boolean isOperator = session.getOperator().getId().equals(currentUser.getId());
+        boolean isClient = session.getClient() != null
+                && session.getClient().getId().equals(currentUser.getId());
+
+        if (!isOperator && !isClient) {
+            throw forbidden(
+                    "SUPPORT_SESSION_ACCESS_FORBIDDEN",
+                    "Нет доступа к этой сессии технической поддержки"
+            );
+        }
 
         if (isFinishedOrCancelled(session)) {
             throw conflict("SUPPORT_SESSION_FINISHED", "Сессия технической поддержки уже завершена");
@@ -64,7 +80,7 @@ public class SupportSessionService {
     }
 
     @Transactional
-    public SupportSessionResponse join(String clientUsername, String sessionCode) {
+    public SupportSessionResponse join(String clientUsername, String sessionCode, Long pcId) {
         User client = findUser(clientUsername);
         SupportSession session = findSession(sessionCode);
 
@@ -84,7 +100,7 @@ public class SupportSessionService {
             throw forbidden("OPERATOR_CANNOT_JOIN_AS_CLIENT", "Оператор не может подключиться как клиент");
         }
 
-        Pc clientPc = findOnlineClientPc(client);
+        Pc clientPc = findSelectedClientPc(clientUsername, pcId);
 
         session.setClient(client);
         session.setClientPc(clientPc);
@@ -232,10 +248,14 @@ public class SupportSessionService {
     }
 
     @Transactional(readOnly = true)
-    public boolean hasOperatorControl(String operatorUsername, String sessionCode, Long targetPcId) {
+    public boolean hasOperatorControl(String operatorUsername, Long supportSessionId, Long targetPcId) {
+        if (supportSessionId == null) {
+            return false;
+        }
+
         User operator = findUser(operatorUsername);
 
-        SupportSession session = supportSessionRepository.findBySessionCode(sessionCode)
+        SupportSession session = supportSessionRepository.findById(supportSessionId)
                 .orElse(null);
 
         if (session == null || session.getStatus() != SupportSessionStatus.ACTIVE) {
@@ -265,19 +285,21 @@ public class SupportSessionService {
         }
     }
 
-    private Pc findOnlineClientPc(User client) {
-        if (client.getPcs() == null || client.getPcs().isEmpty()) {
-            throw conflict("CLIENT_HAS_NO_REGISTERED_PC", "У клиента нет зарегистрированных ПК");
+    private Pc findSelectedClientPc(String clientUsername, Long pcId) {
+        Pc pc = pcRepository.findByIdAndUser_Email(pcId, clientUsername)
+                .orElseThrow(() -> forbidden(
+                        "SUPPORT_PC_ACCESS_FORBIDDEN",
+                        "Выбранный компьютер недоступен клиенту"
+                ));
+
+        if (pc.getStatus() != PcStatus.ONLINE) {
+            throw conflict(
+                    "CLIENT_PC_OFFLINE",
+                    "Выбранный компьютер не подключён. Запустите агент и повторите вход."
+            );
         }
 
-        return client.getPcs()
-                .stream()
-                .filter(pc -> pc.getStatus() == PcStatus.ONLINE)
-                .findFirst()
-                .orElseThrow(() -> conflict(
-                        "CLIENT_HAS_NO_ONLINE_AGENT",
-                        "У клиента нет подключённого онлайн-агента. Запустите агент на ПК клиента и повторите вход."
-                ));
+        return pc;
     }
 
     private void finishOldActiveOperatorSessions(User operator) {

@@ -25,6 +25,7 @@ import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class SupportFileTransferService {
@@ -433,14 +434,22 @@ public class SupportFileTransferService {
                         file.getOriginalFilename()
                 );
 
-        if (filename.isBlank()) {
+        if (filename.isBlank() || filename.length() > 255) {
             throw new IllegalArgumentException(
                     "Некорректное имя файла"
             );
         }
 
+        String contentType = file.getContentType();
+
+        if (contentType != null && contentType.length() > 100) {
+            throw new IllegalArgumentException(
+                    "Некорректный тип файла"
+            );
+        }
+
         String lowerFilename =
-                filename.toLowerCase();
+                filename.toLowerCase(Locale.ROOT);
 
         for (String extension : BLOCKED_EXTENSIONS) {
             if (lowerFilename.endsWith(extension)) {

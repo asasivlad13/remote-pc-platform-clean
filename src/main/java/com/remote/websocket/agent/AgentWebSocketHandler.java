@@ -124,9 +124,16 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
                     agentSessionRegistry
                             .getPcIdBySession(session);
 
-            if (pcId != null) {
+            WebSocketSession currentAgent = pcId == null
+                    ? null
+                    : agentSessionRegistry.getByPcId(pcId);
+
+            if (currentAgent != null
+                    && currentAgent.getId().equals(session.getId())
+                    && session.isOpen()) {
                 webSocketClientHandler
                         .forwardRemoteFileMessage(
+                                pcId,
                                 json
                         );
 

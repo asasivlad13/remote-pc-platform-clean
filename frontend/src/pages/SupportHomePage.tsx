@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -16,6 +16,8 @@ import {
     joinSupportSession,
 } from "../features/support/supportApi";
 import { DashboardLayout } from "../shared/ui/DashboardLayout";
+import { getMyPcs } from "../features/pcs/pcApi";
+import type { PcDetailsResponse } from "../features/pcs/pcTypes";
 
 type SupportRole = "operator" | "client" | null;
 
@@ -27,6 +29,11 @@ export function SupportHomePage() {
 
     const [title, setTitle] = useState("");
     const [joinCode, setJoinCode] = useState("");
+    const [clientPcs, setClientPcs] = useState<PcDetailsResponse[]>([]);
+    const [clientPcId, setClientPcId] = useState("");
+    const [pcsLoading, setPcsLoading] = useState(false);
+    const [pcsError, setPcsError] = useState("");
+    const [pcsRefresh, setPcsRefresh] = useState(0);
     const [createdCode, setCreatedCode] = useState("");
 
     const [loadingCreate, setLoadingCreate] = useState(false);
@@ -34,6 +41,62 @@ export function SupportHomePage() {
 
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
+
+    const selectedClientPc = clientPcs.find(
+        (pc) => String(pc.id) === clientPcId,
+    );
+
+    useEffect(() => {
+        if (role !== "client") {
+            setClientPcs([]);
+            setClientPcId("");
+            setPcsLoading(false);
+            setPcsError("");
+            return;
+        }
+
+        let mounted = true;
+
+        setPcsLoading(true);
+        setPcsError("");
+
+        getMyPcs()
+            .then((pcs) => {
+                if (!mounted) {
+                    return;
+                }
+
+                const onlinePcs = pcs.filter(
+                    (pc) => pc.status === "ONLINE"
+                        && Number.isSafeInteger(pc.id)
+                        && pc.id > 0,
+                );
+
+                setClientPcs(onlinePcs);
+
+                setClientPcId((current) =>
+                    onlinePcs.some((pc) => String(pc.id) === current)
+                        ? current
+                        : "",
+                );
+            })
+            .catch(() => {
+                if (mounted) {
+                    setClientPcs([]);
+                    setClientPcId("");
+                    setPcsError("Не удалось загрузить компьютеры");
+                }
+            })
+            .finally(() => {
+                if (mounted) {
+                    setPcsLoading(false);
+                }
+            });
+
+        return () => {
+            mounted = false;
+        };
+    }, [role, pcsRefresh]);
 
     function showNotice(text: string) {
         setNotice(text);
@@ -79,6 +142,10 @@ export function SupportHomePage() {
     }
 
     async function handleJoinSession() {
+        if (loadingJoin || pcsLoading) {
+            return;
+        }
+
         const normalizedCode = joinCode.trim();
 
         if (!normalizedCode) {
@@ -91,11 +158,19 @@ export function SupportHomePage() {
             return;
         }
 
+        if (!selectedClientPc) {
+            setError("Выберите компьютер для подключения");
+            return;
+        }
+
         try {
             setError("");
             setLoadingJoin(true);
 
-            const session = await joinSupportSession(normalizedCode);
+            const session = await joinSupportSession(
+                normalizedCode,
+                selectedClientPc.id,
+            );
 
             navigate(
                 `/support/client/${encodeURIComponent(session.sessionCode)}`,
@@ -317,10 +392,62 @@ export function SupportHomePage() {
                             className="mt-3 h-16 w-full rounded-2xl border border-slate-200 bg-white px-4 text-center text-3xl font-black tracking-[0.25em] text-slate-950 outline-none transition focus:border-emerald-400 focus:ring-4 focus:ring-emerald-100"
                         />
 
+                        <label
+                            htmlFor="support-client-pc"
+                            className="mt-7 block text-sm font-black text-slate-700"
+                        >
+                            Компьютер для технической поддержки
+                        </label>
+
+                        <div className="mt-3 flex flex-wrap gap-2">
+                            <select
+                                id="support-client-pc"
+                                value={clientPcId}
+                                onChange={(event) => setClientPcId(event.target.value)}
+                                disabled={pcsLoading || loadingJoin}
+                                className="h-14 min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-900 disabled:opacity-50"
+                            >
+                                <option value="">
+                                    {pcsLoading
+                                        ? "Загрузка..."
+                                        : "Выберите компьютер"}
+                                </option>
+
+                                {clientPcs.map((pc) => (
+                                    <option key={pc.id} value={String(pc.id)}>
+                                        {pc.name}
+                                    </option>
+                                ))}
+                            </select>
+
+                            <button
+                                type="button"
+                                onClick={() => setPcsRefresh((value) => value + 1)}
+                                disabled={pcsLoading || loadingJoin}
+                                className="h-14 rounded-2xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 disabled:opacity-50"
+                            >
+                                Обновить
+                            </button>
+                        </div>
+
+                        {pcsError ? (
+                            <p className="mt-3 text-sm font-bold text-red-600">
+                                {pcsError}
+                            </p>
+                        ) : !pcsLoading && clientPcs.length === 0 ? (
+                            <p className="mt-3 text-sm font-bold text-slate-500">
+                                Нет подключённых компьютеров. Запустите агент RemoDesk и обновите список.
+                            </p>
+                        ) : null}
+
+                        <p className="mt-3 text-sm text-slate-500">
+                            Оператор сможет просматривать экран выбранного компьютера только после вашего разрешения.
+                        </p>
+
                         <button
                             type="button"
                             onClick={handleJoinSession}
-                            disabled={loadingJoin}
+                            disabled={loadingJoin || pcsLoading || !selectedClientPc}
                             className="mt-5 inline-flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 px-6 text-sm font-black text-white shadow-lg shadow-emerald-600/20 transition hover:bg-emerald-700 disabled:bg-slate-300"
                         >
                             <ShieldCheck size={20} />

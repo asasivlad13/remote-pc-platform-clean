@@ -31,6 +31,7 @@ public class CommandAuthorizationService {
             String username,
             Long pcId,
             Long educationSessionId,
+            Long supportSessionId,
             JsonNode json
     ) {
         if (profile == null || action == null || action.isBlank()
@@ -58,12 +59,11 @@ public class CommandAuthorizationService {
         }
 
         if (PROFILE_SUPPORT_OPERATOR_VIEW_CLIENT.equals(profile)) {
-            String supportCode = readCode(json, "supportCode");
-            return supportCode != null
+            return supportSessionId != null
                     && isRemoteControlAction(action)
                     && supportSessionService.hasOperatorControl(
                     username,
-                    supportCode,
+                    supportSessionId,
                     pcId
             );
         }
@@ -71,14 +71,6 @@ public class CommandAuthorizationService {
         return false;
     }
 
-    private String readCode(JsonNode json, String field) {
-        JsonNode node = json.get(field);
-        if (node == null || !node.isTextual()) {
-            return null;
-        }
-        String code = node.asString().trim();
-        return code.isEmpty() ? null : code;
-    }
 
     private boolean isGamepadAction(String action) {
         return ACTION_GAMEPAD_CONNECT.equals(action)

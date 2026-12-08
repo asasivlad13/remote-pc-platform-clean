@@ -54,7 +54,8 @@ class EducationWebSocketSecurityTests {
                 educationControlService,
                 supportService,
                 sender,
-                mapper
+                mapper,
+                mock(ClientSessionService.class)
         );
     }
 
@@ -73,6 +74,7 @@ class EducationWebSocketSecurityTests {
                 STUDENT,
                 PC_ID,
                 SESSION_ID,
+                null,
                 json
         ));
 
@@ -97,6 +99,7 @@ class EducationWebSocketSecurityTests {
                 STUDENT,
                 PC_ID,
                 SESSION_ID,
+                null,
                 json
         ));
 
@@ -118,6 +121,7 @@ class EducationWebSocketSecurityTests {
                 STUDENT,
                 PC_ID,
                 SESSION_ID,
+                null,
                 json
         ));
 
@@ -133,7 +137,8 @@ class EducationWebSocketSecurityTests {
                 json,
                 PROFILE_EDUCATION_STUDENT,
                 STUDENT,
-                SESSION_ID
+                SESSION_ID,
+                null
         );
 
         verify(educationControlService).hasAuthorizedControl(
@@ -153,7 +158,8 @@ class EducationWebSocketSecurityTests {
                 json,
                 PROFILE_EDUCATION_STUDENT,
                 STUDENT,
-                SESSION_ID
+                SESSION_ID,
+                null
         );
 
         verify(educationControlService).hasAuthorizedControl(
@@ -175,7 +181,8 @@ class EducationWebSocketSecurityTests {
                 fileRequest(),
                 PROFILE_EDUCATION_STUDENT,
                 STUDENT,
-                SESSION_ID
+                SESSION_ID,
+                null
         );
 
         verify(educationControlService).hasAuthorizedControl(
@@ -200,7 +207,8 @@ class EducationWebSocketSecurityTests {
                 fileRequest(),
                 PROFILE_EDUCATION_STUDENT,
                 STUDENT,
-                SESSION_ID
+                SESSION_ID,
+                null
         );
 
         verify(educationControlService).hasAuthorizedControl(
@@ -231,6 +239,7 @@ class EducationWebSocketSecurityTests {
                 teacher,
                 PC_ID,
                 SESSION_ID,
+                null,
                 json
         ));
     }
@@ -246,6 +255,7 @@ class EducationWebSocketSecurityTests {
                 "teacher@example.test",
                 PC_ID,
                 SESSION_ID,
+                null,
                 json
         ));
     }
@@ -263,7 +273,8 @@ class EducationWebSocketSecurityTests {
                 fileRequest(),
                 "education_teacher_view_student",
                 teacher,
-                SESSION_ID
+                SESSION_ID,
+                null
         );
 
         verifyNoInteractions(agent);
@@ -283,7 +294,8 @@ class EducationWebSocketSecurityTests {
                 fileRequest(),
                 "education_teacher_view_student",
                 teacher,
-                SESSION_ID
+                SESSION_ID,
+                null
         );
 
         verifyNoInteractions(agent);

@@ -40,8 +40,8 @@ public class SupportChatMessage {
     private User sender;
 
     @NotBlank
-    @Size(max = 2000)
-    @Column(nullable = false, length = 2000)
+    @Size(max = 8192)
+    @Column(nullable = false, length = 8192)
     private String message;
 
     @NotNull

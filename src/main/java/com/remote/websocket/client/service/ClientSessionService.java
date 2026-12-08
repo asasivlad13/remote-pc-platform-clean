@@ -414,7 +414,8 @@ public class ClientSessionService {
     public record WatchContext(
             String profile,
             String username,
-            Long educationSessionId
+            Long educationSessionId,
+            Long supportSessionId
     ) {
     }
 
@@ -433,7 +434,8 @@ public class ClientSessionService {
         return new WatchContext(
                 profile,
                 username,
-                sessionEducationIds.get(sessionId)
+                sessionEducationIds.get(sessionId),
+                sessionSupportIds.get(sessionId)
         );
     }
 

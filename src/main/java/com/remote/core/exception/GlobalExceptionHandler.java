@@ -1,7 +1,9 @@
 package com.remote.core.exception;
 
+import jakarta.persistence.OptimisticLockException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -119,6 +121,27 @@ public class GlobalExceptionHandler {
                 HttpStatus.BAD_REQUEST,
                 "BAD_REQUEST",
                 "Некорректное тело запроса",
+                request
+        );
+    }
+
+    @ExceptionHandler({
+            OptimisticLockingFailureException.class,
+            OptimisticLockException.class
+    })
+    public ResponseEntity<ApiErrorResponse> handleOptimisticLockConflict(
+            Exception exception,
+            HttpServletRequest request
+    ) {
+        log.warn(
+                "Concurrent update conflict: path={}",
+                request.getRequestURI()
+        );
+
+        return buildResponse(
+                HttpStatus.CONFLICT,
+                "CONCURRENT_UPDATE",
+                "Данные уже были изменены. Обновите информацию и повторите действие.",
                 request
         );
     }

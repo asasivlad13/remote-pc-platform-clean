@@ -2,6 +2,7 @@ package com.remote.support.controller;
 
 import com.remote.core.service.CurrentUserService;
 import com.remote.support.dto.SupportSessionCreateRequest;
+import com.remote.support.dto.SupportSessionJoinRequest;
 import com.remote.support.dto.SupportSessionResponse;
 import com.remote.support.service.SupportSessionService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,15 +27,18 @@ public class SupportSessionController {
     }
 
     @GetMapping("/{sessionCode}")
-    public SupportSessionResponse getByCode(@PathVariable String sessionCode) {
-        return supportSessionService.getByCode(sessionCode);
+    public SupportSessionResponse getByCode(@PathVariable String sessionCode,
+                                            HttpServletRequest httpRequest) {
+        String username = currentUserService.extractUsername(httpRequest);
+        return supportSessionService.getByCode(username, sessionCode);
     }
 
     @PostMapping("/{sessionCode}/join")
     public SupportSessionResponse join(@PathVariable String sessionCode,
+                                       @Valid @RequestBody SupportSessionJoinRequest request,
                                        HttpServletRequest httpRequest) {
         String username = currentUserService.extractUsername(httpRequest);
-        return supportSessionService.join(username, sessionCode);
+        return supportSessionService.join(username, sessionCode, request.pcId());
     }
 
     @PostMapping("/{sessionCode}/finish")
