@@ -4,6 +4,7 @@ import com.remote.websocket.agent.service.AgentSessionRegistry;
 import com.remote.websocket.common.WebSocketMessageSender;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import tools.jackson.databind.JsonNode;
@@ -196,7 +197,21 @@ public class WebRtcSignallingService {
         try {
             sender.send(bridge.agent(), new TextMessage(command.toString()));
         } catch (IOException | RuntimeException ex) {
-            log.debug("Could not close signalling connection {}: {}", id, ex.toString());
+            log.warn(
+                    "Unable to deliver signalling close: connectionId={}, pcId={}",
+                    id, bridge.pcId(), ex
+            );
+
+            try {
+                if (bridge.agent().isOpen()) {
+                    bridge.agent().close(CloseStatus.SERVER_ERROR);
+                }
+            } catch (IOException | RuntimeException closeException) {
+                log.error(
+                        "Unable to disconnect agent after signalling close failure: pcId={}",
+                        bridge.pcId(), closeException
+                );
+            }
         }
     }
 

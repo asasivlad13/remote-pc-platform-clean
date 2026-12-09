@@ -344,10 +344,26 @@ public class AgentSessionService {
                 registrationResult.email()
         );
 
+        WebSocketSession previousSession =
+                agentSessionRegistry.getByPcId(pcId);
+
         agentSessionRegistry.register(
                 pcId,
                 session
         );
+
+        if (previousSession != null
+                && !previousSession.getId().equals(session.getId())
+                && previousSession.isOpen()) {
+            try {
+                previousSession.close(CloseStatus.NORMAL);
+            } catch (IOException | RuntimeException ex) {
+                log.warn(
+                        "Unable to close replaced agent connection: pcId={}, sessionId={}",
+                        pcId, previousSession.getId(), ex
+                );
+            }
+        }
 
         webSocketMessageSender.send(
                 session,
